@@ -1,0 +1,37 @@
+# Development
+
+## Build
+
+You need Xcode, a paid Apple Developer account (for the VPN permission), and:
+
+```bash
+brew install go xcodegen
+```
+
+Create `Config/Local.xcconfig` with your team and your own bundle ID:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+VNP_BUNDLE_ID = com.example.vnp
+```
+
+| Command | What it does |
+| --- | --- |
+| `scripts/build.sh --install` | Builds VNP and copies it to Applications. Xcode registers your Mac with your developer account. |
+| `scripts/build.sh --test` | Runs the tests. |
+| `scripts/build.sh --release` | Makes `build/VNP.zip`, signed and notarized, for any Mac. |
+
+## How it works
+
+VNP uses the VPN support built into macOS (Network Extension) and WireGuard's own engine.
+
+- macOS manages routes, DNS and auto-connect, so the VPN also works while VNP is closed.
+- Configs contain private keys, so VNP's system extension keeps them in its own folder, readable by the system only.
+- `PreUp`, `PostUp`, `PreDown` and `PostDown` scripts are never run.
+- AmneziaWG configs are not supported.
+
+## Third-party work
+
+- `Vendor/WireGuard`: [wireguard-apple](https://github.com/WireGuard/wireguard-apple), MIT
+- The logo uses letter outlines from [Merchant](https://www.behance.net/rajputrajesh) by Rajesh Rajput, free for
+  personal and commercial use
