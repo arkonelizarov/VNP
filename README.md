@@ -3,6 +3,8 @@
 A very, very light and very, very simple WireGuard client for the Mac. It does one simple thing: takes your config file
 and keeps you connected.
 
+<img src="docs/screenshot.png" width="360" alt="The VNP window: connected to a server, with traffic, a list of two servers and the Auto-launch checkbox">
+
 - **Import** a `.conf` file
 - **Auto-launch**: VNP opens when you log in
 - **Auto-connect**: your VPN connects when VNP opens
