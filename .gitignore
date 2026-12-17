@@ -1,0 +1,9 @@
+.build/
+build/
+.DS_Store
+*.conf
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+xcuserdata/
