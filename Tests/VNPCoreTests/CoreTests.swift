@@ -69,3 +69,28 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(text.contains("MTU = 1380") && text.contains("DNS = 1.1.1.1"))
     }
 }
+
+@Suite struct ConfigStoreTests {
+    private let folder = FileManager.default.temporaryDirectory.appending(path: "vnp-" + UUID().uuidString)
+
+    @Test func savesReplacesAndRemoves() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ConfigStore(folder: folder)
+        let id = UUID().uuidString
+        try store.save(conf(), id: id)
+        try store.save(conf(interface: "MTU = 1380"), id: id)
+        #expect(try store.load(id: id).rendered.contains("MTU = 1380"))
+        let file = folder.appending(path: id + ".conf").path
+        #expect(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
+        try store.remove(id: id)
+        #expect(throws: TunnelError.self) { try store.load(id: id) }
+    }
+
+    @Test func rejectsPathsAndBadConfigs() {
+        let store = ConfigStore(folder: folder)
+        #expect(throws: TunnelError.self) { try store.save(conf(), id: "../x") }
+        #expect(throws: (any Error).self) { try store.save("not a config", id: UUID().uuidString) }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+}

@@ -9,9 +9,9 @@ public final class SystemTunnel {
     public var name: String { manager.localizedDescription ?? "" }
     public var status: NEVPNStatus { manager.connection.status }
     public var endpoint: String { manager.protocolConfiguration?.serverAddress ?? "" }
-    public var isAutoConnect: Bool {
-        (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["autoConnect"] as? Bool ?? false
-    }
+    public var isAutoConnect: Bool { settings?.providerConfiguration?["autoConnect"] as? Bool ?? false }
+    private var configID: String? { settings?.providerConfiguration?["id"] as? String }
+    private var settings: NETunnelProviderProtocol? { manager.protocolConfiguration as? NETunnelProviderProtocol }
 
     private init(_ manager: NETunnelProviderManager) { self.manager = manager }
 
@@ -20,19 +20,20 @@ public final class SystemTunnel {
     }
 
     public static func add(_ config: TunnelConfig, name: String, autoConnect: Bool,
-                           extensionID: String, keychainGroup: String) async throws -> SystemTunnel {
+                           extensionID: String, client: ConfigClient) async throws -> SystemTunnel {
+        let id = UUID().uuidString
+        try await client.save(config, id: id)
         let settings = NETunnelProviderProtocol()
         settings.providerBundleIdentifier = extensionID
         settings.serverAddress = config.endpoint ?? name
-        settings.passwordReference = try TunnelKeychain.save(config.rendered, name: name, group: keychainGroup)
-        settings.providerConfiguration = ["autoConnect": autoConnect]
+        settings.providerConfiguration = ["autoConnect": autoConnect, "id": id]
         let manager = NETunnelProviderManager()
         manager.protocolConfiguration = settings
         manager.localizedDescription = name
         manager.isEnabled = true
         let tunnel = SystemTunnel(manager)
         do { try await tunnel.save(onDemand: autoConnect) } catch {
-            try? TunnelKeychain.delete(name: name, group: keychainGroup)
+            try? await client.remove(id: id)
             throw error
         }
         return tunnel
@@ -62,15 +63,33 @@ public final class SystemTunnel {
     }
 
     public func setAutoConnect(_ isOn: Bool) async throws {
-        (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration = ["autoConnect": isOn]
+        settings?.providerConfiguration?["autoConnect"] = isOn
         manager.isEnabled = manager.isEnabled || isOn
         try await save(onDemand: isOn)
     }
 
-    public func remove(keychainGroup: String) async throws {
-        let name = name
+    public func remove(client: ConfigClient) async throws {
+        let id = configID
         try await manager.removeFromPreferences()
-        try TunnelKeychain.delete(name: name, group: keychainGroup)
+        if let id { try await client.remove(id: id) }
+    }
+
+    /// VNP 0.2 kept the config in the user's keychain, which the system extension cannot read.
+    public func migrate(extensionID: String, client: ConfigClient) async throws {
+        guard configID == nil, let settings, let reference = settings.passwordReference else { return }
+        let id = UUID().uuidString
+        try await client.save(TunnelConfig(parsing: TunnelKeychain.load(reference: reference)), id: id)
+        settings.providerBundleIdentifier = extensionID
+        settings.providerConfiguration = ["autoConnect": isAutoConnect, "id": id]
+        try await save(onDemand: isAutoConnect)
+    }
+
+    /// Deletes the old keychain copy once the new extension has connected with its own.
+    public func finishMigration() async throws {
+        guard configID != nil, let reference = settings?.passwordReference else { return }
+        settings?.passwordReference = nil
+        try await save(onDemand: manager.isOnDemandEnabled)
+        try TunnelKeychain.delete(reference: reference)
     }
 
     public func statistics() async -> TunnelStatistics? {

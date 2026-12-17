@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds VNP with Xcode. Needs Go, XcodeGen and Config/Local.xcconfig with your developer team.
-# Usage: build.sh [--install] [--unsigned] | build.sh --test
+# Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release
+# --release signs with Developer ID, has Apple notarize the app and writes build/VNP.zip for any Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -20,14 +21,38 @@ iconutil -c icns build/VNP.iconset -o build/VNP.icns
 xcodegen generate --quiet
 
 if [[ ${1:-} == --test ]]; then
-	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode
+	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex
+fi
+
+if [[ ${1:-} == --release ]]; then
+	archive=build/release.noindex/VNP.xcarchive
+	rm -rf build/release.noindex build/VNP.zip
+	mkdir -p build/release
+	xcodebuild archive -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
+		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration
+	xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Config/Export/ExportOptions.plist \
+		-exportPath build/release.noindex/upload -allowProvisioningUpdates
+	echo "Uploaded. Waiting for Apple's check…"
+	for _ in $(seq 1 60); do
+		if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath build/release.noindex/app >/dev/null 2>&1; then
+			ditto -c -k --keepParent build/release.noindex/app/VNP.app build/VNP.zip
+			echo "Ready: build/VNP.zip"
+			exit 0
+		fi
+		sleep 20
+	done
+	echo "Apple has not approved the app yet. See Xcode → Window → Organizer." >&2
+	exit 1
 fi
 
 signing=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration)
 [[ " $* " != *" --unsigned "* ]] || signing=(CODE_SIGNING_ALLOWED=NO)
 xcodebuild build -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
-	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode "${signing[@]}"
-app=build/xcode/Build/Products/Release/VNP.app
+	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex "${signing[@]}"
+app=build/xcode.noindex/Build/Products/Release/VNP.app
+# Keep this working copy out of Spotlight and "Open With".
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$root/$app" || true
 echo "Built: $app"
 
 if [[ " $* " == *" --install "* ]]; then

@@ -1,0 +1,94 @@
+import Foundation
+
+/// What the app may ask of the system extension. The extension runs as root and cannot read the
+/// user's keychain, so it keeps the configs itself.
+@objc public protocol ConfigServiceProtocol {
+    func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void)
+    func remove(id: String, reply: @escaping @Sendable (String?) -> Void)
+}
+
+/// Config files in the extension's own container, readable by root only.
+public struct ConfigStore: Sendable {
+    private let folder: URL
+
+    public init(folder: URL) { self.folder = folder }
+
+    public static func standard() throws -> ConfigStore {
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        return ConfigStore(folder: support.appending(path: "Configs"))
+    }
+
+    public func save(_ text: String, id: String) throws {
+        let file = try file(id)
+        // Never trust the caller: only a config that passes the strict parser is stored.
+        let config = try TunnelConfig(parsing: text).rendered
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let temporary = folder.appending(path: UUID().uuidString + ".tmp")
+        guard FileManager.default.createFile(atPath: temporary.path, contents: Data(config.utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw TunnelError("Could not save the config.")
+        }
+        guard rename(temporary.path, file.path) == 0 else {
+            try? FileManager.default.removeItem(at: temporary)
+            throw TunnelError("Could not save the config.")
+        }
+    }
+
+    public func load(id: String) throws -> TunnelConfig {
+        guard let text = try? String(contentsOf: file(id), encoding: .utf8) else {
+            throw TunnelError("The config is missing. Delete this server and add it again.")
+        }
+        return try TunnelConfig(parsing: text)
+    }
+
+    public func remove(id: String) throws {
+        let file = try file(id)
+        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+    }
+
+    private func file(_ id: String) throws -> URL {
+        guard let uuid = UUID(uuidString: id) else { throw TunnelError("Invalid config ID.") }
+        return folder.appending(path: uuid.uuidString + ".conf")
+    }
+}
+
+/// The app's side of the connection to the system extension.
+public struct ConfigClient: Sendable {
+    private let service: String
+    private let requirement: String
+
+    public init(service: String, extensionID: String, team: String) {
+        self.service = service
+        requirement = Self.requirement(identifier: extensionID, team: team)
+    }
+
+    /// Only code signed by the same team with this exact identifier may be on the other end.
+    public static func requirement(identifier: String, team: String) -> String {
+        "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"\(team)\""
+    }
+
+    public func save(_ config: TunnelConfig, id: String) async throws {
+        let text = config.rendered
+        try await call { $0.save(text, id: id, reply: $1) }
+    }
+
+    public func remove(id: String) async throws {
+        try await call { $0.remove(id: id, reply: $1) }
+    }
+
+    private func call(_ body: (ConfigServiceProtocol, @escaping @Sendable (String?) -> Void) -> Void) async throws {
+        let connection = NSXPCConnection(machServiceName: service)
+        connection.remoteObjectInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
+        connection.setCodeSigningRequirement(requirement)
+        connection.resume()
+        defer { connection.invalidate() }
+        // XPC calls exactly one of the two handlers.
+        let failure: String? = await withCheckedContinuation { continuation in
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in
+                continuation.resume(returning: "VNP's network extension is not running. Allow it in System Settings, then try again.")
+            }
+            guard let service = proxy as? ConfigServiceProtocol else { return continuation.resume(returning: "Internal error.") }
+            body(service) { continuation.resume(returning: $0) }
+        }
+        if let failure { throw TunnelError(failure) }
+    }
+}

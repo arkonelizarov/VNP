@@ -14,10 +14,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let configuration: TunnelConfiguration
         do {
-            guard let reference = (protocolConfiguration as? NETunnelProviderProtocol)?.passwordReference else {
+            guard let id = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["id"] as? String else {
                 throw TunnelError("The VPN profile has no config.")
             }
-            let config = try TunnelConfig(parsing: TunnelKeychain.load(reference: reference))
+            let config = try ConfigStore.standard().load(id: id)
             configuration = try TunnelConfiguration(fromWgQuickConfig: config.renderedForWireGuardKit)
         } catch {
             log.error("Invalid config: \(error.localizedDescription, privacy: .public)")
@@ -37,11 +37,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        adapter.stop { _ in
-            completionHandler()
-            // Same workaround as the official app: macOS keeps a stopped provider process around.
-            exit(0)
-        }
+        adapter.stop { _ in completionHandler() }
     }
 
     /// The app asks for live counters and the last handshake.

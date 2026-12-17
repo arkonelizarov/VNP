@@ -8,6 +8,19 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             if let statistics = model.statistics { TrafficRow(traffic: statistics) }
+            switch model.extensionState {
+            case .needsApproval:
+                HStack(alignment: .center) {
+                    Note(icon: "lock.fill", tint: .orange,
+                         text: "Allow VNP once in System Settings, under Login Items & Extensions → Network Extensions.")
+                    Spacer(minLength: 4)
+                    Button("Open") { model.openExtensionSettings() }
+                }
+            case .failed(let reason):
+                Note(icon: "exclamationmark.triangle.fill", tint: .orange, text: reason)
+            case .starting, .ready:
+                EmptyView()
+            }
             if let message = model.message {
                 Note(icon: "info.circle.fill", tint: .secondary, text: message)
             }

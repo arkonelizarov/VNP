@@ -31,8 +31,10 @@ final class AppModel: ObservableObject {
 
     private var tunnels: [SystemTunnel] = []
     private var lastStatus: [String: NEVPNStatus] = [:]
-    private let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "VNPKeychainGroup") as? String ?? ""
-    private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
+    private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".network"
+    private let client: ConfigClient
+    private let installer = ExtensionInstaller()
+    @Published private(set) var extensionState = ExtensionInstaller.State.starting
 
     var selected: Server? { servers.first { $0.name == selectedName } ?? servers.first }
     var active: Server? { servers.first(where: \.isOn) }
@@ -42,11 +44,17 @@ final class AppModel: ObservableObject {
     init() {
         selectedName = UserDefaults.standard.string(forKey: "selected")
         autoLaunch = UserDefaults.standard.object(forKey: "autoLaunch") as? Bool ?? true
+        func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
+        client = ConfigClient(service: info("VNPService"), extensionID: extensionID, team: info("VNPTeam"))
         updateLoginItem()
+        installer.onChange = { [weak self] state in
+            guard let self else { return }
+            self.extensionState = state
+            if state == .ready { Task { await self.start() } }
+        }
+        installer.activate(extensionID)
         Task { [weak self] in
             await self?.reload()
-            // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
-            if let self, self.active == nil, let tunnel = self.tunnels.first(where: \.isAutoConnect) { self.connect(tunnel.name) }
             for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) {
                 guard let self else { return }
                 await self.statusChanged()
@@ -68,6 +76,16 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func start() async {
+        await reload()
+        for tunnel in tunnels {
+            do { try await tunnel.migrate(extensionID: extensionID, client: client) } catch { message = error.localizedDescription }
+        }
+        publish()
+        // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
+        if active == nil, let tunnel = tunnels.first(where: \.isAutoConnect) { connect(tunnel.name) }
+    }
+
     private func reload() async {
         do { tunnels = try await SystemTunnel.loadAll() } catch { message = error.localizedDescription }
         publish()
@@ -84,7 +102,10 @@ final class AppModel: ObservableObject {
         publish()
         for tunnel in tunnels {
             let old = lastStatus.updateValue(tunnel.status, forKey: tunnel.name)
-            if tunnel.status == .connected { message = nil }
+            if tunnel.status == .connected, old != .connected {
+                message = nil
+                try? await tunnel.finishMigration()
+            }
             if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() { message = reason }
         }
     }
@@ -132,6 +153,11 @@ final class AppModel: ObservableObject {
         } catch {
             message = "Could not change the login item: \(error.localizedDescription)"
         }
+    }
+
+    func openExtensionSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     // MARK: - Configs
@@ -187,6 +213,7 @@ final class AppModel: ObservableObject {
     }
 
     private func add(_ text: String, name: String) async throws {
+        guard extensionState == .ready else { throw TunnelError("Allow VNP in System Settings first, then add the config.") }
         message = nil
         let config = try TunnelConfig(parsing: text)
         tunnels = try await SystemTunnel.loadAll()
@@ -198,7 +225,7 @@ final class AppModel: ObservableObject {
             counter += 1
         }
         // The first server auto-connects; later ones are up to the user.
-        _ = try await SystemTunnel.add(config, name: unique, autoConnect: tunnels.isEmpty, extensionID: extensionID, keychainGroup: keychainGroup)
+        _ = try await SystemTunnel.add(config, name: unique, autoConnect: tunnels.isEmpty, extensionID: extensionID, client: client)
         await reload()
         selectedName = unique
         if config.hadScripts {
@@ -219,7 +246,7 @@ final class AppModel: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
-            do { try await tunnels.first { $0.name == server.name }?.remove(keychainGroup: keychainGroup) }
+            do { try await tunnels.first { $0.name == server.name }?.remove(client: client) }
             catch { message = error.localizedDescription }
             await reload()
         }
