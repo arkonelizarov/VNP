@@ -1,11 +1,13 @@
 # VNP
 
-A small WireGuard client for the macOS menu bar.
+A very, very light and very, very simple WireGuard client for the Mac. It does one simple thing: takes your config file
+and keeps you connected.
 
-- Import a `.conf` file or paste a config from the clipboard
-- Connect, disconnect and switch servers in one click
-- Auto-connect one server at launch and after drops; open VNP at login
-- Live status and traffic
+- **Import** a `.conf` file
+- **Auto-launch**: VNP opens when you log in
+- **Auto-connect**: your VPN connects when VNP opens
+
+That's all. One small window in the menu bar, and no other settings at all.
 
 Requires macOS 14 or later on Apple silicon. Tested on macOS 27.
 
