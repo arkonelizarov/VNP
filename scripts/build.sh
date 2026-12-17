@@ -27,7 +27,7 @@ fi
 if [[ ${1:-} == --release ]]; then
 	archive=build/release.noindex/VNP.xcarchive
 	rm -rf build/release.noindex build/VNP.zip
-	mkdir -p build/release
+	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
 		-allowProvisioningUpdates -allowProvisioningDeviceRegistration
