@@ -4,7 +4,7 @@
 
 # VNP
 
-**A very, very light and very, very simple WireGuard client for the Mac.**
+**A very light and simple VPN client for the Mac.**
 
 Give it your config file, and it keeps you connected.
 
@@ -32,4 +32,4 @@ You only do this once. VNP needs a Mac with Apple silicon and macOS 14 or later.
 
 ---
 
-<sub>[For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE) · WireGuard is a registered trademark of Jason A. Donenfeld. VNP is not affiliated with or endorsed by the WireGuard project.</sub>
+<sub>Based on [WireGuard](https://www.wireguard.com) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE) · WireGuard is a registered trademark of Jason A. Donenfeld. VNP is not affiliated with or endorsed by the WireGuard project.</sub>
