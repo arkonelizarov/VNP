@@ -4,7 +4,7 @@
 
 # VNP
 
-**A very light and simple VPN client for the Mac.**
+**The simplest VPN client in the world, for the Mac.**
 
 Give it your config file, and it keeps you connected.
 
