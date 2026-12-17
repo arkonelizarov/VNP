@@ -7,19 +7,7 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if let traffic = model.traffic { TrafficRow(traffic: traffic) }
-            if model.otherVPN != nil {
-                Note(icon: "exclamationmark.triangle.fill", tint: .orange,
-                     text: "Internet traffic is going through another VPN. Disconnect it before connecting here.")
-            }
-            if !model.isSetUp {
-                HStack(alignment: .center) {
-                    Note(icon: "lock.fill", tint: .secondary,
-                         text: "Enter your password once, and VNP will connect without asking.")
-                    Spacer(minLength: 4)
-                    Button("Set Up…") { model.setUp() }.disabled(model.busy != nil)
-                }
-            }
+            if let statistics = model.statistics { TrafficRow(traffic: statistics) }
             if let message = model.message {
                 Note(icon: "info.circle.fill", tint: .secondary, text: message)
             }
@@ -36,18 +24,18 @@ struct PanelView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Image(nsImage: Logo.menuBarImage(connected: model.active != nil))
+            Image(nsImage: Logo.menuBarImage(connected: isConnected))
                 .renderingMode(.template)
                 .resizable()
                 .frame(width: 33, height: 22)
-                .foregroundStyle(model.active == nil ? Color.secondary : .green)
+                .foregroundStyle(isConnected ? Color.green : .secondary)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 4)
-            if model.busy != nil {
+            if model.isBusy {
                 ProgressView().controlSize(.small)
             } else {
                 Button(model.active == nil ? "Connect" : "Disconnect") { model.toggle() }
@@ -57,24 +45,27 @@ struct PanelView: View {
         }
     }
 
+    private var isConnected: Bool { model.active?.status == .connected }
+
     private var title: String {
-        if let busy = model.busy { return busy }
-        guard model.active != nil else { return "Disconnected" }
-        return model.traffic?.received == 0 ? "Waiting for server" : "Connected"
+        switch model.current?.status {
+        case .connecting: "Connecting…"
+        case .reasserting: "Reconnecting…"
+        case .disconnecting: "Disconnecting…"
+        case .connected: model.statistics?.lastHandshake == nil ? "Waiting for server" : "Connected"
+        default: "Disconnected"
+        }
     }
 
-    private var subtitle: String {
-        guard let tunnel = model.active ?? model.selected else { return "Add a config to start" }
-        return tunnel.name
-    }
+    private var subtitle: String { model.current?.name ?? "Add a config to start" }
 
     @ViewBuilder private var servers: some View {
-        if model.tunnels.isEmpty {
+        if model.servers.isEmpty {
             Text("No servers yet. Add a .conf file or paste a config from the clipboard.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-        } else if model.tunnels.count > 6 {
+        } else if model.servers.count > 6 {
             ScrollView { rows }.frame(height: 250)
         } else {
             rows
@@ -83,18 +74,15 @@ struct PanelView: View {
 
     private var rows: some View {
         VStack(spacing: 2) {
-            ForEach(model.tunnels) { tunnel in
-                ServerRow(tunnel: tunnel,
-                          isActive: tunnel == model.active,
-                          isSelected: tunnel == model.selected,
-                          autoConnect: Binding(get: { model.autoConnectName == tunnel.name },
-                                               set: { model.setAutoConnect($0, for: tunnel) }),
-                          select: { model.selectedName = tunnel.name },
-                          connect: { model.connect(tunnel) },
-                          remove: { model.remove(tunnel) })
+            ForEach(model.servers) { server in
+                ServerRow(server: server,
+                          isSelected: server.name == model.selected?.name,
+                          autoConnect: Binding(get: { server.isAutoConnect }, set: { model.setAutoConnect($0, for: server.name) }),
+                          select: { model.selectedName = server.name },
+                          connect: { model.connect(server.name) },
+                          remove: { model.remove(server) })
             }
         }
-        .disabled(model.busy != nil)
     }
 
     private var footer: some View {
@@ -111,14 +99,13 @@ struct PanelView: View {
                 .foregroundStyle(.secondary)
                 .help("Open VNP when you log in")
             Spacer()
-            Button("Quit") { model.quit() }
+            Button("Quit") { NSApp.terminate(nil) }
         }
     }
 }
 
 private struct ServerRow: View {
-    let tunnel: Tunnel
-    let isActive: Bool
+    let server: Server
     let isSelected: Bool
     @Binding var autoConnect: Bool
     let select: () -> Void
@@ -129,10 +116,10 @@ private struct ServerRow: View {
         HStack {
             Button(action: select) {
                 HStack(spacing: 8) {
-                    Circle().fill(isActive ? Color.green : .secondary.opacity(0.35)).frame(width: 8, height: 8)
+                    Circle().fill(server.isOn ? Color.green : .secondary.opacity(0.35)).frame(width: 8, height: 8)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(tunnel.name)
-                        Text(tunnel.config.endpoint ?? "").font(.caption).foregroundStyle(.secondary)
+                        Text(server.name)
+                        Text(server.endpoint).font(.caption).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
                     Spacer(minLength: 0)
@@ -142,7 +129,7 @@ private struct ServerRow: View {
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
             Menu {
-                if !isActive { Button("Connect", action: connect) }
+                if !server.isOn { Button("Connect", action: connect) }
                 Toggle("Auto-connect", isOn: $autoConnect)
                 Divider()
                 Button("Delete…", role: .destructive, action: remove)
@@ -152,7 +139,7 @@ private struct ServerRow: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("Actions for \(tunnel.name)")
+            .accessibilityLabel("Actions for \(server.name)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -161,7 +148,7 @@ private struct ServerRow: View {
 }
 
 private struct TrafficRow: View {
-    let traffic: Traffic
+    let traffic: TunnelStatistics
 
     var body: some View {
         HStack(spacing: 16) {

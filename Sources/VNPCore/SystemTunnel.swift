@@ -8,6 +8,7 @@ public final class SystemTunnel {
     public let manager: NETunnelProviderManager
     public var name: String { manager.localizedDescription ?? "" }
     public var status: NEVPNStatus { manager.connection.status }
+    public var endpoint: String { manager.protocolConfiguration?.serverAddress ?? "" }
     public var isAutoConnect: Bool {
         (manager.protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["autoConnect"] as? Bool ?? false
     }
@@ -47,6 +48,17 @@ public final class SystemTunnel {
     public func disconnect() async throws {
         if manager.isOnDemandEnabled { try await save(onDemand: false) }
         manager.connection.stopVPNTunnel()
+    }
+
+    /// Another server was chosen: macOS must not bring this one back on its own.
+    public func pauseAutoConnect() async throws {
+        if manager.isOnDemandEnabled { try await save(onDemand: false) }
+    }
+
+    /// Why the last connection ended, if macOS knows.
+    public func lastError() async -> String? {
+        do { try await manager.connection.fetchLastDisconnectError() } catch { return error.localizedDescription }
+        return nil
     }
 
     public func setAutoConnect(_ isOn: Bool) async throws {

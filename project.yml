@@ -1,0 +1,88 @@
+name: VNP
+options:
+  deploymentTarget: { macOS: "14.0" }
+  createIntermediateGroups: true
+configFiles: { Debug: Config/Signing.xcconfig, Release: Config/Signing.xcconfig }
+settings:
+  base:
+    ARCHS: arm64
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+    KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(VNP_BUNDLE_ID)
+targets:
+  VNPCore:
+    type: library.static
+    platform: macOS
+    sources: [Sources/VNPCore]
+    settings: { base: { DEFINES_MODULE: YES, APPLICATION_EXTENSION_API_ONLY: YES } }
+  VNP:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/VNP
+      - { path: build/VNP.icns, buildPhase: resources, optional: true }
+    dependencies: [{ target: VNPCore }, { target: VNPTunnel }]
+    info:
+      path: Config/VNP-Info.plist
+      properties:
+        CFBundleDisplayName: VNP
+        CFBundleIconFile: VNP
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSUIElement: true
+        VNPKeychainGroup: $(KEYCHAIN_GROUP)
+        CFBundleDocumentTypes:
+          - { CFBundleTypeName: WireGuard config, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, CFBundleTypeExtensions: [conf] }
+    entitlements:
+      path: Config/VNP.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        keychain-access-groups: [$(KEYCHAIN_GROUP)]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: $(VNP_BUNDLE_ID) } }
+  VNPTunnel:
+    type: app-extension
+    platform: macOS
+    sources:
+      - Sources/VNPTunnel
+      - Vendor/WireGuard/WireGuardKit
+      - Vendor/WireGuard/WireGuardKitC
+    dependencies: [{ target: VNPCore }, { sdk: NetworkExtension.framework }]
+    info:
+      path: Config/VNPTunnel-Info.plist
+      properties:
+        CFBundleDisplayName: VNP
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.networkextension.packet-tunnel
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
+    entitlements:
+      path: Config/VNPTunnel.entitlements
+      properties:
+        com.apple.developer.networking.networkextension: [packet-tunnel-provider]
+        com.apple.security.app-sandbox: true
+        com.apple.security.network.client: true
+        com.apple.security.network.server: true
+        keychain-access-groups: [$(KEYCHAIN_GROUP)]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(VNP_BUNDLE_ID).tunnel
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: SWIFT_PACKAGE
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/WireGuard/WireGuardKitC $(SRCROOT)/Vendor/WireGuard/WireGuardKitGo
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/build/engine
+  VNPCoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/VNPCoreTests]
+    dependencies: [{ target: VNPCore }]
+    settings: { base: { GENERATE_INFOPLIST_FILE: YES, CODE_SIGN_STYLE: Manual, CODE_SIGN_IDENTITY: "-", DEVELOPMENT_TEAM: "" } }
+schemes:
+  VNP:
+    build: { targets: { VNP: all } }
+  Tests:
+    build: { targets: { VNPCoreTests: [test] } }
+    test: { targets: [VNPCoreTests] }

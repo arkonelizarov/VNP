@@ -22,9 +22,8 @@ public enum ConfigError: LocalizedError, Equatable {
 
 /// A validated WireGuard config.
 ///
-/// wg-quick runs as root and executes PreUp/PostUp/... lines as shell code, so an
-/// imported file is never handed over as is: only known keys with checked values
-/// are kept, and `rendered` is rebuilt from them.
+/// An imported file is never used as is: only known keys with checked values are kept, and
+/// `rendered` is rebuilt from them. Scripts such as PostUp are dropped; VNP never runs them.
 public struct TunnelConfig: Equatable, Sendable {
     typealias Entry = (key: String, value: String)
 
@@ -109,28 +108,14 @@ public struct TunnelConfig: Equatable, Sendable {
 
     public var rendered: String { render(interface) }
 
-    /// For wg-quick: DNS is handled by `SystemDNS` instead.
-    public var renderedWithoutDNS: String { render(interface.filter { $0.key != "DNS" }) }
-
     /// WireGuardKit rejects the keys that only make sense to wg-quick.
     public var renderedForWireGuardKit: String { render(interface.filter { !["Table", "FwMark"].contains($0.key) }) }
-
-    public var dnsServers: [String] { dns.filter(Self.isIP) }
-    public var searchDomains: [String] { dns.filter { !Self.isIP($0) } }
-    private var dns: [String] { interface.filter { $0.key == "DNS" }.flatMap { Self.list($0.value) } }
 
     private func render(_ interface: [Entry]) -> String {
         func block(_ title: String, _ entries: [Entry]) -> String {
             "[\(title)]\n" + entries.map { "\($0.key) = \($0.value)\n" }.joined()
         }
         return ([block("Interface", interface)] + peers.map { block("Peer", $0) }).joined(separator: "\n")
-    }
-
-    /// Interface addresses without the prefix length.
-    public var addresses: [String] {
-        interface.filter { $0.key == "Address" }
-            .flatMap { Self.list($0.value) }
-            .map { String($0.prefix { $0 != "/" }) }
     }
 
     public var endpoint: String? {

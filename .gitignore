@@ -7,3 +7,7 @@ build/
 *.mobileprovision
 *.provisionprofile
 xcuserdata/
+Config/Local.xcconfig
+Config/*.plist
+Config/*.entitlements
+VNP.xcodeproj/

@@ -2,14 +2,32 @@ import SwiftUI
 
 @main
 struct VNPApp: App {
-    @StateObject private var model = AppModel()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
         MenuBarExtra {
-            PanelView(model: model)
+            PanelView(model: delegate.model)
         } label: {
-            Image(nsImage: Logo.menuBarImage(connected: model.active != nil))
+            MenuBarLabel(model: delegate.model)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MenuBarLabel: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        Image(nsImage: Logo.menuBarImage(connected: model.active?.status == .connected))
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel()
+
+    /// Config files opened with VNP from Finder.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        model.importFiles(urls.filter(\.isFileURL))
     }
 }

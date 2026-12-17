@@ -1,26 +1,26 @@
 import AppKit
+@preconcurrency import NetworkExtension
 import ServiceManagement
 import UniformTypeIdentifiers
 import VNPCore
 
+struct Server: Identifiable, Equatable {
+    let name: String
+    let endpoint: String
+    let status: NEVPNStatus
+    let isAutoConnect: Bool
+    var id: String { name }
+    var isOn: Bool { [.connected, .connecting, .reasserting].contains(status) }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
-    @Published private(set) var tunnels: [Tunnel] = []
-    @Published private(set) var active: Tunnel?
-    @Published private(set) var traffic: Traffic?
-    @Published private(set) var busy: String?
-    /// Another VPN currently carrying internet traffic.
-    @Published private(set) var otherVPN: String?
+    @Published private(set) var servers: [Server] = []
+    @Published private(set) var statistics: TunnelStatistics?
     @Published var message: String?
     @Published var selectedName: String? {
         didSet { UserDefaults.standard.set(selectedName, forKey: "selected") }
     }
-
-    private let store = TunnelStore.standard
-    private let controller = TunnelController(bundled: Bundle.main.bundleURL.appending(path: "Contents/Resources/helper"))
-
-    @Published private(set) var isSetUp = false
-
     /// Open VNP at login.
     @Published var autoLaunch: Bool {
         didSet {
@@ -28,106 +28,100 @@ final class AppModel: ObservableObject {
             updateLoginItem()
         }
     }
-    /// The one server that connects when VNP opens and reconnects after drops.
-    @Published private(set) var autoConnectName: String? {
-        didSet { UserDefaults.standard.set(autoConnectName ?? "", forKey: "autoConnectServer") }
-    }
-    /// Set when the user disconnects or picks another server, so auto-connect never fights them.
-    private var isAutoConnectPaused = false
-    private var isOnline = false
-    private var retryDelay: TimeInterval = 5
-    private var nextAttempt = Date.distantPast
 
-    var selected: Tunnel? { tunnels.first { $0.name == selectedName } ?? tunnels.first }
+    private var tunnels: [SystemTunnel] = []
+    private var lastStatus: [String: NEVPNStatus] = [:]
+    private let keychainGroup = Bundle.main.object(forInfoDictionaryKey: "VNPKeychainGroup") as? String ?? ""
+    private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".tunnel"
+
+    var selected: Server? { servers.first { $0.name == selectedName } ?? servers.first }
+    var active: Server? { servers.first(where: \.isOn) }
+    var current: Server? { active ?? selected }
+    var isBusy: Bool { servers.contains { [.connecting, .disconnecting, .reasserting].contains($0.status) } }
 
     init() {
         selectedName = UserDefaults.standard.string(forKey: "selected")
         autoLaunch = UserDefaults.standard.object(forKey: "autoLaunch") as? Bool ?? true
-        // On by default for the server in use; an empty string means the user turned it off.
-        let saved = UserDefaults.standard.string(forKey: "autoConnectServer") ?? selectedName
-        autoConnectName = saved?.isEmpty == false ? saved : nil
-        tunnels = store.load()
-        isSetUp = controller.isInstalled
         updateLoginItem()
         Task { [weak self] in
+            await self?.reload()
+            // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
+            if let self, self.active == nil, let tunnel = self.tunnels.first(where: \.isAutoConnect) { self.connect(tunnel.name) }
+            for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) {
+                guard let self else { return }
+                await self.statusChanged()
+            }
+        }
+        Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .NEVPNConfigurationChange).map({ _ in () }) {
+                guard let self else { return }
+                await self.reload()
+            }
+        }
+        Task { [weak self] in
             while let self {
-                await self.refresh()
-                self.reconnectIfNeeded()
+                let tunnel = self.tunnels.first { $0.status == .connected }
+                let new = await tunnel?.statistics()
+                if self.statistics != new { self.statistics = new }
                 try? await Task.sleep(for: .seconds(2))
             }
         }
     }
 
-    func refresh() async {
-        var interface: String?
-        let running = tunnels.first { tunnel in
-            interface = NetworkStatus.activeInterface(for: tunnel)
-            return interface != nil
-        }
-        if active != running { active = running }
-        if running != nil, busy == nil {
-            retryDelay = 5
-            nextAttempt = .distantPast
-        }
-        let counters = interface.flatMap(NetworkStatus.traffic)
-        if traffic != counters { traffic = counters }
+    private func reload() async {
+        do { tunnels = try await SystemTunnel.loadAll() } catch { message = error.localizedDescription }
+        publish()
+    }
 
-        let route = await NetworkStatus.internetInterface()
-        isOnline = route != nil
-        let other = route.flatMap { $0.hasPrefix("utun") && $0 != interface ? $0 : nil }
-        if otherVPN != other { otherVPN = other }
+    private func publish() {
+        let new = tunnels
+            .map { Server(name: $0.name, endpoint: $0.endpoint, status: $0.status, isAutoConnect: $0.isAutoConnect) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        if servers != new { servers = new }
+    }
+
+    private func statusChanged() async {
+        publish()
+        for tunnel in tunnels {
+            let old = lastStatus.updateValue(tunnel.status, forKey: tunnel.name)
+            if tunnel.status == .connected { message = nil }
+            if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() { message = reason }
+        }
     }
 
     // MARK: - Connection
 
     func toggle() {
-        if let active { disconnect(active) } else if let selected { connect(selected) }
-    }
-
-    func connect(_ tunnel: Tunnel) {
-        selectedName = tunnel.name
-        let current = active
-        guard current != tunnel else { return }
-        // Two clients with one key and address would break each other's connection.
-        if NetworkStatus.conflictingInterface(for: tunnel) != nil {
-            message = "This profile is already connected in another app, such as WireGuard. Disconnect it there first."
-            return
-        }
-        isAutoConnectPaused = tunnel.name != autoConnectName
-        perform("Connecting…") { controller in
-            if !controller.isInstalled { try await controller.install() }
-            try await controller.up(tunnel, replacing: current)
+        if let active {
+            run(active.name) { try await $0.disconnect() }
+        } else if let selected {
+            connect(selected.name)
         }
     }
 
-    private func disconnect(_ tunnel: Tunnel) {
-        isAutoConnectPaused = true
-        perform("Disconnecting…") { controller in
-            if !controller.isInstalled { try await controller.install() }
-            try await controller.down(tunnel)
+    func connect(_ name: String) {
+        selectedName = name
+        run(name) { [tunnels] tunnel in
+            // macOS runs one VPN at a time and stops the other one itself.
+            for other in tunnels where other.name != name { try await other.pauseAutoConnect() }
+            try await tunnel.connect()
         }
     }
 
-    func setAutoConnect(_ isOn: Bool, for tunnel: Tunnel) {
-        autoConnectName = isOn ? tunnel.name : nil
-        isAutoConnectPaused = false
-        retryDelay = 5
-        nextAttempt = .distantPast
+    func setAutoConnect(_ isOn: Bool, for name: String) {
+        run(name) { [tunnels] tunnel in
+            for other in tunnels where isOn && other.name != name && other.isAutoConnect { try await other.setAutoConnect(false) }
+            try await tunnel.setAutoConnect(isOn)
+        }
     }
 
-    /// Installs the root helper. Does not touch a running tunnel.
-    func setUp() {
-        perform("Setting up…") { try await $0.install() }
-    }
-
-    /// Runs after every status refresh. Never shows a password prompt by itself.
-    private func reconnectIfNeeded() {
-        guard !isAutoConnectPaused, isSetUp, busy == nil, active == nil, isOnline, Date() >= nextAttempt,
-              let tunnel = tunnels.first(where: { $0.name == autoConnectName }),
-              NetworkStatus.conflictingInterface(for: tunnel) == nil else { return }
-        nextAttempt = Date().addingTimeInterval(retryDelay)
-        retryDelay = min(retryDelay * 2, 60)
-        perform("Connecting…") { try await $0.up(tunnel, replacing: nil) }
+    private func run(_ name: String, _ action: @escaping @MainActor (SystemTunnel) async throws -> Void) {
+        guard let tunnel = tunnels.first(where: { $0.name == name }) else { return }
+        message = nil
+        Task {
+            do { try await action(tunnel) } catch { message = error.localizedDescription }
+            publish()
+        }
     }
 
     private func updateLoginItem() {
@@ -137,22 +131,6 @@ final class AppModel: ObservableObject {
             if !autoLaunch, service.status == .enabled { try service.unregister() }
         } catch {
             message = "Could not change the login item: \(error.localizedDescription)"
-        }
-    }
-
-    private func perform(_ title: String, _ action: @escaping @Sendable (TunnelController) async throws -> Void) {
-        guard busy == nil else { return }
-        busy = title
-        message = nil
-        Task {
-            do { try await action(controller) }
-            catch TunnelError.cancelled { isAutoConnectPaused = true }
-            catch { message = error.localizedDescription }
-            // The interface appears and disappears a moment after wg-quick returns.
-            try? await Task.sleep(for: .milliseconds(400))
-            await refresh()
-            isSetUp = controller.isInstalled
-            busy = nil
         }
     }
 
@@ -166,9 +144,15 @@ final class AppModel: ObservableObject {
         panel.allowedContentTypes = [UTType(filenameExtension: "conf") ?? .data, .plainText]
         NSApp.activate(ignoringOtherApps: true)
         guard panel.runModal() == .OK else { return }
-        for url in panel.urls {
-            do { try add(String(contentsOf: url, encoding: .utf8), name: url.deletingPathExtension().lastPathComponent) }
-            catch { message = "\(url.lastPathComponent): \(error.localizedDescription)" }
+        importFiles(panel.urls)
+    }
+
+    func importFiles(_ urls: [URL]) {
+        Task {
+            for url in urls {
+                do { try await add(String(contentsOf: url, encoding: .utf8), name: url.deletingPathExtension().lastPathComponent) }
+                catch { message = "\(url.lastPathComponent): \(error.localizedDescription)" }
+            }
         }
     }
 
@@ -177,13 +161,15 @@ final class AppModel: ObservableObject {
             message = "There is no text on the clipboard."
             return
         }
-        do {
-            _ = try TunnelConfig(parsing: text)
-            guard let name = askName() else { return }
-            try add(text, name: name)
-            // The config holds a private key: do not leave it on the clipboard.
-            NSPasteboard.general.clearContents()
-        } catch { message = error.localizedDescription }
+        do { _ = try TunnelConfig(parsing: text) } catch { return message = error.localizedDescription }
+        guard let name = askName() else { return }
+        Task {
+            do {
+                try await add(text, name: name)
+                // The config holds a private key: do not leave it on the clipboard.
+                NSPasteboard.general.clearContents()
+            } catch { message = error.localizedDescription }
+        }
     }
 
     private func askName() -> String? {
@@ -191,7 +177,7 @@ final class AppModel: ObservableObject {
         field.frame = NSRect(x: 0, y: 0, width: 230, height: 24)
         let alert = NSAlert()
         alert.messageText = "Name this connection"
-        alert.informativeText = "Up to 15 letters and digits. The clipboard holds your private key, so it will be cleared after adding."
+        alert.informativeText = "The clipboard holds your private key, so it will be cleared after adding."
         alert.accessoryView = field
         alert.addButton(withTitle: "Add")
         alert.addButton(withTitle: "Cancel")
@@ -200,44 +186,42 @@ final class AppModel: ObservableObject {
         return alert.runModal() == .alertFirstButtonReturn ? field.stringValue : nil
     }
 
-    private func add(_ text: String, name: String) throws {
+    private func add(_ text: String, name: String) async throws {
         message = nil
         let config = try TunnelConfig(parsing: text)
-        let tunnel = try store.add(config, suggestedName: name)
-        tunnels = store.load()
-        selectedName = tunnel.name
+        tunnels = try await SystemTunnel.loadAll()
+        let base = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "WireGuard" : name
+        var unique = base
+        var counter = 2
+        while tunnels.contains(where: { $0.name == unique }) {
+            unique = "\(base) \(counter)"
+            counter += 1
+        }
+        // The first server auto-connects; later ones are up to the user.
+        _ = try await SystemTunnel.add(config, name: unique, autoConnect: tunnels.isEmpty, extensionID: extensionID, keychainGroup: keychainGroup)
+        await reload()
+        selectedName = unique
         if config.hadScripts {
-            message = "“\(tunnel.name)” was added without its PostUp/PostDown scripts. VNP does not run them."
+            message = "“\(unique)” was added without its PostUp/PostDown scripts. VNP does not run them."
         }
     }
 
-    func remove(_ tunnel: Tunnel) {
-        guard tunnel != active else {
-            message = "Disconnect “\(tunnel.name)” first."
+    func remove(_ server: Server) {
+        guard !server.isOn else {
+            message = "Disconnect “\(server.name)” first."
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Delete “\(tunnel.name)”?"
-        alert.informativeText = "The config and its private key will be moved to the Trash."
+        alert.messageText = "Delete “\(server.name)”?"
+        alert.informativeText = "The config and its private key will be deleted from this Mac. This cannot be undone."
         alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        if autoConnectName == tunnel.name { autoConnectName = nil }
-        do { try store.remove(tunnel) } catch { message = error.localizedDescription }
-        tunnels = store.load()
-    }
-
-    func quit() {
-        if let active {
-            let alert = NSAlert()
-            alert.messageText = "“\(active.name)” will stay connected"
-            alert.informativeText = "The tunnel keeps running without VNP. To turn it off, click Disconnect first."
-            alert.addButton(withTitle: "Quit Anyway")
-            alert.addButton(withTitle: "Cancel")
-            NSApp.activate(ignoringOtherApps: true)
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            do { try await tunnels.first { $0.name == server.name }?.remove(keychainGroup: keychainGroup) }
+            catch { message = error.localizedDescription }
+            await reload()
         }
-        NSApp.terminate(nil)
     }
 }

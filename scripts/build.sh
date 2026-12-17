@@ -1,51 +1,36 @@
 #!/bin/bash
-# Builds build/VNP.app with swiftc from Command Line Tools: no Xcode, no SwiftPM.
+# Builds VNP with Xcode. Needs Go, XcodeGen and Config/Local.xcconfig with your developer team.
+# Usage: build.sh [--install] [--unsigned] | build.sh --test
 set -euo pipefail
 cd "$(dirname "$0")/.."
-target="$(uname -m)-apple-macosx14.0"
-app=build/VNP.app
-mkdir -p build/lib "$app/Contents/MacOS" "$app/Contents/Resources"
-swiftc -O -swift-version 6 -target "$target" -parse-as-library -static -emit-library -emit-module \
-	-module-name VNPCore -emit-module-path build/lib/VNPCore.swiftmodule -o build/lib/libVNPCore.a Sources/VNPCore/*.swift
-swiftc -O -swift-version 6 -target "$target" -parse-as-library -module-name VNP \
-	-I build/lib -L build/lib -lVNPCore -o "$app/Contents/MacOS/VNP" Sources/VNP/*.swift
-mkdir -p build/VNP.iconset
-swiftc -swift-version 6 -target "$target" -parse-as-library -o build/lib/icon Sources/VNP/Logo.swift scripts/icon.swift
-build/lib/icon build/VNP.iconset
-iconutil -c icns build/VNP.iconset -o "$app/Contents/Resources/VNP.icns"
-cp Resources/Info.plist "$app/Contents/Info.plist"
+root=$PWD
+mkdir -p build/engine build/VNP.iconset build/tools
 
-# Root helper with its own copies of the WireGuard tools. Homebrew's files are writable by any
-# program of this user, so they must not be what runs as root without a password.
-helper="$app/Contents/Resources/helper"
-brew=$(brew --prefix)
-mkdir -p "$helper/lib"
-swiftc -O -swift-version 6 -target "$target" -module-name VNPHelper -o "$helper/vnp-helper" \
-	Sources/VNPCore/TunnelConfig.swift Sources/VNPCore/TunnelStore.swift Sources/VNPCore/SystemDNS.swift Sources/VNPHelper/main.swift
-cp Resources/install.sh "$app/Contents/Resources/install.sh"
-cp Resources/helper.sh "$helper/helper.sh"
-cp Resources/helper-version "$helper/version"
-for tool in bash wg wg-quick wireguard-go; do install -m 755 "$brew/bin/$tool" "$helper/$tool"; done
-for lib in readline/lib/libreadline.8 readline/lib/libhistory.8 ncurses/lib/libncursesw.6 gettext/lib/libintl.8; do
-	name=$(basename "$lib").dylib
-	install -m 755 "$brew/opt/$lib.dylib" "$helper/lib/$name"
-	install_name_tool -id "@loader_path/$name" "$helper/lib/$name" 2>/dev/null
-	install_name_tool -change "$brew/opt/$lib.dylib" "@loader_path/lib/$name" "$helper/bash" 2>/dev/null
-done
-for file in "$helper"/lib/*.dylib "$helper"/{bash,wg,wireguard-go,vnp-helper}; do codesign --force --sign - "$file" 2>/dev/null; done
-if otool -L "$helper"/lib/*.dylib "$helper"/{bash,wg,wireguard-go,vnp-helper} | grep "^	$brew"; then
-	echo "A bundled tool still depends on Homebrew." >&2
-	exit 1
+# WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
+# timers keep running while the Mac sleeps).
+if [[ ! -f build/engine/libwg-go.a || Vendor/WireGuard/WireGuardKitGo/go.mod -nt build/engine/libwg-go.a ]]; then
+	make -C Vendor/WireGuard/WireGuardKitGo ARCHS=arm64 DEPLOYMENT_TARGET_CLANG_FLAG_NAME=mmacosx-version-min \
+		DEPLOYMENT_TARGET_CLANG_ENV_NAME=MACOSX_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET=14.0 \
+		CONFIGURATION_BUILD_DIR="$root/build/engine" CONFIGURATION_TEMP_DIR="$root/build/engine-tmp"
 fi
-codesign --force --sign - "$app"
+
+swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/VNP/Logo.swift scripts/icon.swift
+build/tools/icon build/VNP.iconset
+iconutil -c icns build/VNP.iconset -o build/VNP.icns
+xcodegen generate --quiet
+
+if [[ ${1:-} == --test ]]; then
+	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode
+fi
+
+signing=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration)
+[[ " $* " != *" --unsigned "* ]] || signing=(CODE_SIGNING_ALLOWED=NO)
+xcodebuild build -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
+	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode "${signing[@]}"
+app=build/xcode/Build/Products/Release/VNP.app
 echo "Built: $app"
 
-# --install: copy to /Applications, from where it can open at login.
-if [[ ${1:-} == --install ]]; then
+if [[ " $* " == *" --install "* ]]; then
 	ditto "$app" /Applications/VNP.app
-	touch /Applications/VNP.app
-	register=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-	"$register" -u "$PWD/$app" || true
-	"$register" -f /Applications/VNP.app
 	echo "Installed: /Applications/VNP.app"
 fi

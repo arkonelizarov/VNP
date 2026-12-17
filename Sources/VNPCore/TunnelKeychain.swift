@@ -14,7 +14,7 @@ public enum TunnelKeychain {
         query[kSecReturnPersistentRef] = true
         var result: CFTypeRef?
         try check(SecItemAdd(query as CFDictionary, &result))
-        guard let reference = result as? Data else { throw TunnelError.failed("Could not save to the keychain.") }
+        guard let reference = result as? Data else { throw TunnelError("Could not save to the keychain.") }
         return reference
     }
 
@@ -25,7 +25,7 @@ public enum TunnelKeychain {
         ]
         var result: CFTypeRef?
         try check(SecItemCopyMatching(query as CFDictionary, &result))
-        guard let data = result as? Data else { throw TunnelError.failed("Could not read the config.") }
+        guard let data = result as? Data else { throw TunnelError("Could not read the config.") }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -41,6 +41,6 @@ public enum TunnelKeychain {
 
     private static func check(_ status: OSStatus) throws {
         guard status != errSecSuccess else { return }
-        throw TunnelError.failed(SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status).")
+        throw TunnelError(SecCopyErrorMessageString(status, nil) as String? ?? "Keychain error \(status).")
     }
 }

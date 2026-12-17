@@ -15,7 +15,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         let configuration: TunnelConfiguration
         do {
             guard let reference = (protocolConfiguration as? NETunnelProviderProtocol)?.passwordReference else {
-                throw TunnelError.failed("The VPN profile has no config.")
+                throw TunnelError("The VPN profile has no config.")
             }
             let config = try TunnelConfig(parsing: TunnelKeychain.load(reference: reference))
             configuration = try TunnelConfiguration(fromWgQuickConfig: config.renderedForWireGuardKit)
@@ -32,7 +32,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             case .cannotLocateTunnelFileDescriptor, .invalidState: "Could not open the tunnel."
             }
             log.error("\(text, privacy: .public)")
-            completionHandler(TunnelError.failed(text))
+            completionHandler(TunnelError(text))
         }
     }
 

@@ -13,31 +13,31 @@ Requires macOS 14 or later on Apple silicon. Tested on macOS 27.
 
 ## Build
 
-You need the Xcode Command Line Tools and the WireGuard tools from [Homebrew](https://brew.sh):
+You need Xcode, a paid Apple Developer account (for the VPN permission), and:
 
 ```bash
-brew install wireguard-go wireguard-tools
-scripts/build.sh --install
+brew install go xcodegen
 ```
 
-This puts `VNP.app` into `/Applications`. Run the tests with `scripts/test.sh`.
+Create `Config/Local.xcconfig` with your team and your own bundle ID:
+
+```
+DEVELOPMENT_TEAM = ABCDE12345
+VNP_BUNDLE_ID = com.example.vnp
+```
+
+Then run `scripts/build.sh --install`. Xcode signs the app and registers your Mac with your developer account. Run the
+tests with `scripts/build.sh --test`.
 
 ## How it works
 
-VNP runs `wireguard-go` and `wg-quick`, which need root. On first use it asks for your password once and installs a
-small helper into `/Library/PrivilegedHelperTools/local.vnp.client`, together with its own copies of the tools, and a
-`sudo` rule that covers only that helper.
+VNP uses the VPN support built into macOS (Network Extension) and WireGuard's own engine. macOS asks once to allow the
+VPN; no administrator password is needed.
 
-- The helper parses every config again and keeps known settings only. `PreUp`, `PostUp`, `PreDown` and `PostDown`
-  scripts are never run.
-- Any program running as your user can ask the helper to connect or disconnect a tunnel, but not to run its own code as root.
-- Configs are stored in `~/Library/Application Support/VNP/Tunnels`, readable only by you. They contain private keys.
+- macOS manages routes, DNS and auto-connect, so the VPN also works while VNP is closed.
+- Configs contain private keys, so they are stored in the keychain.
+- `PreUp`, `PostUp`, `PreDown` and `PostDown` scripts are never run.
 - AmneziaWG configs are not supported.
-
-To remove the helper, disconnect and run `scripts/uninstall.sh`.
-
-A version built on Apple's Network Extension, with no helper and no password, is in progress: see
-`Sources/VNPTunnel` and `Sources/VNPCore/SystemTunnel.swift`. The app does not use it yet.
 
 ## License
 
