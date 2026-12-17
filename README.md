@@ -15,7 +15,7 @@ Requires macOS 14 or later on Apple silicon. Tested on macOS 27.
 
 ## Install
 
-1. Download `VNP.zip` from [Releases](https://github.com/arkonelizarov/VNP/releases/latest) and open it.
+1. Download `VNP.zip` from [Releases](https://github.com/arkonelizarov/vnp/releases/latest) and open it.
 2. Move VNP to the Applications folder and open it there.
 3. macOS asks you to allow VNP's network extension, once: System Settings → General → Login Items & Extensions →
    Network Extensions.
