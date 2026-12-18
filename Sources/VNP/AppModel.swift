@@ -144,9 +144,10 @@ final class AppModel: ObservableObject {
         // macOS keeps the tunnel up by itself, but not always after an update: for a moment it does not
         // know the new extension yet, refuses to connect and does not try again. Its status may also
         // be out of date then, so a server that seems to be on is looked at again.
-        await Retry.run { [weak self] in self?.serverToTurnOn != nil } action: { [weak self] in
-            if let self, let name = self.serverToTurnOn { self.connect(name) }
+        let isStillOff = await Retry.run { serverToTurnOn != nil } action: {
+            if let name = serverToTurnOn { connect(name) }
         }
+        if isStillOff, let name = serverToTurnOn { notice = Notice(server: name, text: Self.shouldBeOn) }
     }
 
     /// A server that should be on, while none is and nobody is changing that.
@@ -182,7 +183,9 @@ final class AppModel: ObservableObject {
                 // Its address may have been out of reach when VNP opened.
                 await protect(tunnel)
             }
-            if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
+            // macOS goes on trying by itself. What matters then is that the server should be on.
+            if tunnel.status == .disconnected, old == .connecting, notice != Notice(server: tunnel.name, text: Self.shouldBeOn),
+               let reason = await tunnel.lastError() {
                 notice = Notice(server: tunnel.name, text: reason)
             }
         }
@@ -200,6 +203,7 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private static let shouldBeOn = "Should be on, but could not connect"
     private static let unchecked = "Could not check its protection"
 
     // MARK: - Connection
