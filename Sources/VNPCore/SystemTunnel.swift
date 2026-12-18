@@ -45,8 +45,8 @@ public final class SystemTunnel {
     /// Protects a server that carries all traffic, and looks it up while that is still possible:
     /// before another server is turned off for it, and before macOS closes everything but the VPN.
     public func prepare(client: some ConfigKeeping) async throws {
-        guard let id = configID else { return }
-        let isFull = try await client.routesAllTraffic(id: id)
+        // Out of reach, such as before a restart that finishes an update: it connects as it was set.
+        guard let id = configID, let isFull = try? await client.routesAllTraffic(id: id) else { return }
         if isFull { guard try await client.lookUp(id: id) else { throw TunnelError.serverNotFound } }
         guard let settings, settings.includeAllNetworks != isFull else { return }
         settings.closeBypass(isFull)

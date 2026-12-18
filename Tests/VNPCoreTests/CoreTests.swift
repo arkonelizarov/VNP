@@ -285,6 +285,12 @@ private struct FakeClient: ConfigKeeping {
         #expect(!old.isOnDemandEnabled && old.saves == 1 && idle.saves == 0 && new.isOnDemandEnabled)
     }
 
+    @Test func connectsAsSetWhenTheExtensionDoesNotAnswer() async throws {
+        let manager = FakeManager()
+        try await tunnel(manager).prepare(client: FakeClient(isWorking: false))
+        #expect(manager.saves == 0)
+    }
+
     @Test func leavesEverythingAsItWasWhenTheUserChangesTheirMind() async throws {
         let old = FakeManager(), new = FakeManager()
         let others = [tunnel(old)], chosen = tunnel(new)
