@@ -43,3 +43,4 @@ tag such as `v0.5.0` and attach the `VNP.zip` from `scripts/build.sh --release`.
 ## Third-party work
 
 - `Vendor/WireGuard`: [wireguard-apple](https://github.com/WireGuard/wireguard-apple), MIT
+- `Sources/VNP/FooterIcons.swift`: icons from [Lucide](https://lucide.dev), ISC, license in `Sources/VNP/Lucide-LICENSE.txt`

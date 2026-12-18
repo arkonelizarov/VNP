@@ -13,6 +13,11 @@ struct Server: Identifiable, Equatable {
     var isOn: Bool { [.connected, .connecting, .reasserting].contains(status) }
 }
 
+extension SMAppService: @retroactive LoginService {
+    public var isOn: Bool { status == .enabled }
+    public var isBlocked: Bool { status == .requiresApproval }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published private(set) var servers: [Server] = []
@@ -25,6 +30,8 @@ final class AppModel: ObservableObject {
             // A server's notice stays until the next try; anything else has been read by now.
             if !isPanelOpen, notice?.server == nil { notice = nil }
             updateStatisticsLoop()
+            // It may have been changed in System Settings.
+            if isPanelOpen, opensAtLogin != loginItem.isOn { opensAtLogin = loginItem.isOn }
         }
     }
     @Published var selectedName: String? {
@@ -40,12 +47,17 @@ final class AppModel: ObservableObject {
     /// What the updater is doing right now, if anything.
     @Published private(set) var updateNote: String?
     /// Open VNP at login.
-    @Published var autoLaunch: Bool {
-        didSet {
-            UserDefaults.standard.set(autoLaunch, forKey: "autoLaunch")
-            updateLoginItem()
+    var autoLaunch: Bool {
+        get { opensAtLogin }
+        set {
+            do {
+                if try !loginItem.set(newValue) { SMAppService.openSystemSettingsLoginItems() }
+            } catch { notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)") }
+            opensAtLogin = loginItem.isOn
         }
     }
+    @Published private var opensAtLogin = false
+    private let loginItem = LoginItem(service: SMAppService.mainApp)
 
     private var tunnels: [SystemTunnel] = []
     private var lastStatus: [String: NEVPNStatus] = [:]
@@ -67,12 +79,12 @@ final class AppModel: ObservableObject {
 
     init() {
         selectedName = UserDefaults.standard.string(forKey: "selected")
-        autoLaunch = UserDefaults.standard.object(forKey: "autoLaunch") as? Bool ?? true
         autoUpdate = UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         client = ConfigClient(service: info("VNPService"), extensionID: extensionID, team: info("VNPTeam"))
         updater = Updater(repository: info("VNPUpdateRepository"), team: info("VNPTeam"))
-        updateLoginItem()
+        do { try loginItem.start() } catch { notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)") }
+        opensAtLogin = loginItem.isOn
         installer.onChange = { [weak self] state in
             guard let self else { return }
             self.extensionState = state
@@ -176,16 +188,6 @@ final class AppModel: ObservableObject {
         Task {
             do { try await action(tunnel) } catch { notice = Notice(server: name, text: error.localizedDescription) }
             publish()
-        }
-    }
-
-    private func updateLoginItem() {
-        let service = SMAppService.mainApp
-        do {
-            if autoLaunch, service.status != .enabled { try service.register() }
-            if !autoLaunch, service.status == .enabled { try service.unregister() }
-        } catch {
-            notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)")
         }
     }
 
