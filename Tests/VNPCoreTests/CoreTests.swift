@@ -429,16 +429,50 @@ private struct FakeClient: ConfigKeeping {
     @Test @MainActor func triesAgainOnlyWhileItIsNeeded() async {
         let pauses = [Duration](repeating: .milliseconds(1), count: 4)
         var tries = 0
-        await Retry.run(pauses: pauses, isNeeded: { tries < 2 }, action: { tries += 1 })
-        #expect(tries == 2)
+        var isStillNeeded = await Retry.run(pauses: pauses, moment: .zero, isNeeded: { tries < 2 }, action: { tries += 1 })
+        #expect(tries == 2 && !isStillNeeded)
         // It seemed fine at first: an old status, for example.
         var looks = 0
         tries = 0
-        await Retry.run(pauses: pauses, isNeeded: { looks += 1; return looks == 3 }, action: { tries += 1 })
-        #expect(tries == 1 && looks == 5)
+        isStillNeeded = await Retry.run(pauses: pauses, moment: .zero, isNeeded: { looks += 1; return looks == 3 }, action: { tries += 1 })
+        #expect(tries == 1 && looks == 6 && !isStillNeeded)
         tries = 0
-        await Retry.run(pauses: pauses, isNeeded: { true }, action: { tries += 1 })
-        #expect(tries == 5)
+        isStillNeeded = await Retry.run(pauses: pauses, moment: .zero, isNeeded: { true }, action: { tries += 1 })
+        #expect(tries == 5 && isStillNeeded)
+    }
+
+    /// `open` is replaced by a script that counts its calls and starts "VNP" only at the given one.
+    private func reopen(startsAt call: Int) throws -> (status: Int32, calls: [String]) {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "vnp reopen " + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let open = folder.appending(path: "open"), calls = folder.appending(path: "calls"), running = folder.appending(path: "running")
+        try """
+        #!/bin/sh
+        echo "$*" >> '\(calls.path)'
+        [ "$(wc -l < '\(calls.path)')" -ge \(call) ] && touch '\(running.path)'
+        exit 0
+        """.write(to: open, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: open.path)
+        let ended = Process()
+        ended.executableURL = URL(filePath: "/usr/bin/true")
+        try ended.run()
+        ended.waitUntilExit()
+        let shell = Process()
+        shell.executableURL = URL(filePath: "/bin/sh")
+        shell.arguments = ["-c", Reopen.script(open: "'\(open.path)'", isRunning: "test -e '\(running.path)'", wait: 2),
+                           "/Apps/My VNP.app", String(ended.processIdentifier), "--quietly"]
+        try shell.run()
+        shell.waitUntilExit()
+        return (shell.terminationStatus, try String(contentsOf: calls, encoding: .utf8).split(separator: "\n").map(String.init))
+    }
+
+    @Test func opensTheNewCopyAgainIfNothingStarted() throws {
+        let call = "-g /Apps/My VNP.app --args --quietly"
+        #expect(try reopen(startsAt: 1) == (0, [call]))
+        #expect(try reopen(startsAt: 3) == (0, [call, call, call]))
+        // It does not go on for ever.
+        #expect(try reopen(startsAt: 99) == (1, [String](repeating: call, count: 10)))
     }
 
     @Test func updatesOnlyWhileNobodyUsesTheWindow() {

@@ -42,7 +42,7 @@ A minute after it opens, then every hour, and whenever auto-update is turned on,
 `VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads `VNP.zip` and checks that the app is signed by the same team's
 Developer ID, notarized by Apple and has the promised version. Anything else is ignored. VNP then waits until nothing is
 connecting and its window is closed or has not been touched for five minutes, checks the download again, swaps itself in
-place and reopens without a window. To ship an update, publish a release with a tag such as `v0.5.0` and attach the
+place, reopens without a window and makes sure that the new copy runs. To ship an update, publish a release with a tag such as `v0.5.0` and attach the
 `VNP.zip` from `scripts/build.sh --release`.
 
 ## Third-party work
