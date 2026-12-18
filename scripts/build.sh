@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.."
 root=$PWD
 mkdir -p build/engine build/VNP.iconset build/tools
 
+if [[ ${1:-} == --release && -n $(git status --porcelain) ]]; then
+	echo "Commit your changes first: a release is built from a commit." >&2
+	exit 1
+fi
+
 # The tests need neither the engine nor the icon.
 if [[ ${1:-} == --test ]]; then
 	xcodegen generate --quiet
@@ -14,11 +19,15 @@ if [[ ${1:-} == --test ]]; then
 fi
 
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
-# timers keep running while the Mac sleeps).
-if [[ ! -f build/engine/libwg-go.a || Vendor/WireGuard/WireGuardKitGo/go.mod -nt build/engine/libwg-go.a ]]; then
+# timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change.
+engine=$(go version; cat Vendor/WireGuard/WireGuardKitGo/{go.mod,go.sum,*.go,*.diff})
+if [[ ! -f build/engine/libwg-go.a || "$engine" != "$(cat build/engine/inputs 2>/dev/null)" ]]; then
+	rm -rf build/engine build/engine-tmp
+	mkdir -p build/engine
 	make -C Vendor/WireGuard/WireGuardKitGo ARCHS=arm64 DEPLOYMENT_TARGET_CLANG_FLAG_NAME=mmacosx-version-min \
 		DEPLOYMENT_TARGET_CLANG_ENV_NAME=MACOSX_DEPLOYMENT_TARGET MACOSX_DEPLOYMENT_TARGET=14.0 \
 		CONFIGURATION_BUILD_DIR="$root/build/engine" CONFIGURATION_TEMP_DIR="$root/build/engine-tmp"
+	printf '%s\n' "$engine" > build/engine/inputs
 fi
 
 swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/VNP/Logo.swift scripts/icon.swift

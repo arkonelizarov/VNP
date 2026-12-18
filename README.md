@@ -31,7 +31,7 @@ That's all. One small window in the menu bar, and no other settings.
 
 You only do this once. VNP needs a Mac with Apple silicon and macOS 14 or later.
 
-To remove VNP, right-click each server and delete it, then move VNP to the Trash. Your configs and keys go with the servers; only VNP's settings stay on the Mac.
+To remove VNP, right-click each server in VNP and delete it, then move VNP to the Trash. Your configs and keys go with the servers; only VNP's settings stay on the Mac.
 
 ---
 

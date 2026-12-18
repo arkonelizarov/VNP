@@ -288,8 +288,6 @@ final class AppModel: ObservableObject {
             do { try await tunnels.first { $0.name == server.name }?.remove(client: client) }
             catch { notice = Notice(server: server.name, text: error.localizedDescription) }
             await reload()
-            // The row may be gone although its config could not be deleted: say so in the header.
-            if notice?.server == server.name, !servers.contains(where: { $0.name == server.name }) { notice?.server = nil }
         }
     }
 }

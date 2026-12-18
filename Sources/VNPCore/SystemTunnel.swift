@@ -13,7 +13,7 @@ public final class SystemTunnel {
     private var configID: String? { settings?.providerConfiguration?["id"] as? String }
     private var settings: NETunnelProviderProtocol? { manager.protocolConfiguration as? NETunnelProviderProtocol }
 
-    private init(_ manager: NETunnelProviderManager) { self.manager = manager }
+    init(_ manager: NETunnelProviderManager) { self.manager = manager }
 
     public static func loadAll() async throws -> [SystemTunnel] {
         try await NETunnelProviderManager.loadAllFromPreferences().map(SystemTunnel.init)
@@ -68,10 +68,11 @@ public final class SystemTunnel {
         try await save(onDemand: isOn)
     }
 
-    public func remove(client: ConfigClient) async throws {
-        let id = configID
+    /// The keys go first: if that fails, the server stays in the list and can be deleted again.
+    public func remove(client: some ConfigRemoving) async throws {
+        if let id = configID { try await client.remove(id: id) }
+        if let reference = settings?.passwordReference { try TunnelKeychain.delete(reference: reference) }
         try await manager.removeFromPreferences()
-        if let id { try await client.remove(id: id) }
     }
 
     /// VNP 0.2 kept the config in the user's keychain, which the system extension cannot read.

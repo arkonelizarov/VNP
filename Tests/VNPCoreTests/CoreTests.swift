@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import NetworkExtension
 import Testing
 @testable import VNPCore
 
@@ -84,6 +85,7 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int == 0o600)
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 1)
         try store.remove(id: id)
+        try store.remove(id: id)
         #expect(throws: TunnelError.self) { try store.load(id: id) }
     }
 
@@ -92,6 +94,41 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(throws: TunnelError.self) { try store.save(conf(), id: "../x") }
         #expect(throws: (any Error).self) { try store.save("not a config", id: UUID().uuidString) }
         #expect(!FileManager.default.fileExists(atPath: folder.path))
+    }
+}
+
+/// Never reaches macOS: it only notes that the profile was about to be deleted.
+private final class FakeManager: NETunnelProviderManager, @unchecked Sendable {
+    nonisolated(unsafe) var isRemoved = false
+    override func removeFromPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil) {
+        isRemoved = true
+        completionHandler?(nil)
+    }
+}
+
+private struct FakeClient: ConfigRemoving {
+    let isWorking: Bool
+    func remove(id: String) async throws { if !isWorking { throw TunnelError("The extension is not running.") } }
+}
+
+@MainActor @Suite struct RemovalTests {
+    private func tunnel(_ manager: FakeManager) -> SystemTunnel {
+        let settings = NETunnelProviderProtocol()
+        settings.providerConfiguration = ["id": UUID().uuidString]
+        manager.protocolConfiguration = settings
+        return SystemTunnel(manager)
+    }
+
+    @Test func keepsTheServerWhenItsConfigCannotBeDeleted() async {
+        let manager = FakeManager()
+        await #expect(throws: TunnelError.self) { try await tunnel(manager).remove(client: FakeClient(isWorking: false)) }
+        #expect(!manager.isRemoved)
+    }
+
+    @Test func removesTheServerAfterItsConfig() async throws {
+        let manager = FakeManager()
+        try await tunnel(manager).remove(client: FakeClient(isWorking: true))
+        #expect(manager.isRemoved)
     }
 }
 

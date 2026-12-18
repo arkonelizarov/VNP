@@ -51,8 +51,12 @@ public struct ConfigStore: Sendable {
     }
 }
 
+public protocol ConfigRemoving: Sendable {
+    func remove(id: String) async throws
+}
+
 /// The app's side of the connection to the system extension.
-public struct ConfigClient: Sendable {
+public struct ConfigClient: ConfigRemoving {
     private let service: String
     private let requirement: String
 

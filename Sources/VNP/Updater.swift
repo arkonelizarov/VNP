@@ -54,7 +54,11 @@ final class Updater {
                 try verify(app, version: release.version)
                 // Never while VNP is in use, and not if auto-update was turned off meanwhile.
                 while isEnabled(), !canRestart() { try await Task.sleep(for: .seconds(1)) }
-                if isEnabled() { try install(app) }
+                if isEnabled() {
+                    // The wait may have been long: what is installed must be what was checked.
+                    try verify(app, version: release.version)
+                    try install(app)
+                }
                 onNote(nil)
                 return
             }
@@ -90,9 +94,9 @@ final class Updater {
     }
 
     private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let (file, response) = try await session.download(from: release.zip)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appending(path: "VNP.zip")
+        try await Self.fetch(release.zip, to: file, with: session)
         let unzip = Process()
         unzip.executableURL = URL(filePath: "/usr/bin/ditto")
         unzip.arguments = ["-x", "-k", file.path, folder.path]
@@ -104,6 +108,22 @@ final class Updater {
             throw TunnelError("The download is not a VNP app.")
         }
         return app
+    }
+
+    /// VNP is about 2 MB. Anything far bigger is not VNP and must not fill the disk.
+    nonisolated private static let maximumSize = 50_000_000
+
+    nonisolated private static func fetch(_ url: URL, to file: URL, with session: URLSession) async throws {
+        let (bytes, response) = try await session.bytes(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.expectedContentLength <= maximumSize else {
+            throw TunnelError("The download failed.")
+        }
+        var data = Data()
+        for try await byte in bytes {
+            data.append(byte)
+            guard data.count <= maximumSize else { throw TunnelError("The download is too big.") }
+        }
+        try data.write(to: file)
     }
 
     /// Same identifier, same team, Developer ID, notarized, every nested part intact, and the version
