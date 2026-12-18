@@ -7,6 +7,12 @@ final class KeyWindow: NSWindow {
     override var isKeyWindow: Bool { true }
     override var isMainWindow: Bool { true }
     override var canBecomeKey: Bool { true }
+    // AppKit asks these before it colours a switch. Answering here avoids taking the focus from the user.
+    @objc(_hasActiveAppearance) func hasActiveAppearance() -> Bool { true }
+    @objc(_hasActiveAppearanceIgnoringKeyFocus) func hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
+    @objc(_hasKeyAppearance) func hasKeyLook() -> Bool { true }
+    @objc(hasKeyAppearance) func hasKeyAppearance() -> Bool { true }
+    @objc(hasMainAppearance) func hasMainAppearance() -> Bool { true }
 }
 
 MainActor.assumeIsolated {
@@ -30,8 +36,12 @@ MainActor.assumeIsolated {
         r.size = s
         return r
     }
-    let shot = bitmap(size)
-    view.cacheDisplay(in: view.bounds, to: shot)
+    // The window server's picture: cacheDisplay draws a switch that is on in grey.
+    typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    let capture = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), to: Capture.self)
+    // Only this window (8), without its frame (1), at full resolution (8).
+    guard let image = capture(.null, 8, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue() else { fatalError("Could not capture the window") }
+    let shot = NSBitmapImageRep(cgImage: image)
     let margin = 60.0
     let out = bitmap(NSSize(width: size.width + 2 * margin, height: size.height + 2 * margin))
     let context = NSGraphicsContext(bitmapImageRep: out)!
