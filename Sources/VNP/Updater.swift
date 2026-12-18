@@ -118,7 +118,8 @@ final class Updater {
         let file = folder.appending(path: "VNP.zip")
         try zip.write(to: file)
         let unpacked = folder.appending(path: "unpacked")
-        try await Unpack.zip(file, to: unpacked)
+        // VNP takes about 4 MB. Anything far larger is not VNP.
+        try await Unpack.zip(file, to: unpacked, maxSize: 200_000_000)
         let app = unpacked.appending(path: "VNP.app")
         guard FileManager.default.fileExists(atPath: app.path) else { throw TunnelError("The download is not a VNP app.") }
         return app

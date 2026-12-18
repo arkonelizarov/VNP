@@ -490,7 +490,7 @@ private struct FakeClient: ConfigKeeping {
     @Test func unpacksOnlyWithinItsLimits() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let source = folder.appending(path: "VNP.app"), zip = folder.appending(path: "VNP.zip")
+        let source = folder.appending(path: "Some.app"), zip = folder.appending(path: "Some.zip")
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         try Data(count: 3_000_000).write(to: source.appending(path: "big"))
         let pack = Process()
@@ -498,11 +498,19 @@ private struct FakeClient: ConfigKeeping {
         pack.arguments = ["-c", "-k", "--keepParent", source.path, zip.path]
         try pack.run()
         pack.waitUntilExit()
-        try await Unpack.zip(zip, to: folder.appending(path: "good"))
-        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "good/VNP.app/big").path))
-        await #expect(throws: TunnelError.self) { try await Unpack.zip(zip, to: folder.appending(path: "big"), maxSize: 2_000_000) }
+        // The archive itself is tiny: only its contents are large.
+        #expect(try #require(zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) < 100_000)
+        try await Unpack.zip(zip, to: folder.appending(path: "good"), maxSize: 3_000_000)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "good/Some.app/big").path))
+        await #expect(throws: Unpack.Failure.tooLarge) { try await Unpack.zip(zip, to: folder.appending(path: "large"), maxSize: 2_999_999) }
         try Data("no zip".utf8).write(to: zip)
-        await #expect(throws: TunnelError.self) { try await Unpack.zip(zip, to: folder.appending(path: "bad")) }
+        await #expect(throws: Unpack.Failure.damaged) { try await Unpack.zip(zip, to: folder.appending(path: "bad"), maxSize: 3_000_000) }
+        // Nobody ever writes to this pipe, so reading it never ends by itself.
+        let pipe = folder.appending(path: "Never.zip")
+        #expect(mkfifo(pipe.path, 0o600) == 0)
+        await #expect(throws: Unpack.Failure.tooSlow) {
+            try await Unpack.zip(pipe, to: folder.appending(path: "slow"), maxSize: 3_000_000, timeout: .milliseconds(200))
+        }
     }
 
     @Test func stopsReadingAnAnswerThatIsTooLong() async throws {
