@@ -139,4 +139,18 @@ private struct FakeClient: ConfigRemoving {
         #expect(try #require(Version("1.0")) == #require(Version("1.0.0")))
         #expect(Version("") == nil && Version("v1.x") == nil && Version("1.-2") == nil && Version("1..2") == nil)
     }
+
+    @Test func noticesAnAppReplacedAtTheSamePath() throws {
+        let app = FileManager.default.temporaryDirectory.appending(path: "vnp-" + UUID().uuidString + ".app")
+        defer { try? FileManager.default.removeItem(at: app) }
+        #expect(AppInfo(app: app) == nil)
+        try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+        for version in ["0.5.0", "0.4.0"] {
+            let info = ["CFBundleIdentifier": "com.example.vnp", "CFBundleShortVersionString": version]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: app.appending(path: "Contents/Info.plist"))
+            #expect(AppInfo(app: app)?.version == Version(version))
+            #expect(AppInfo(app: app)?.identifier == "com.example.vnp")
+        }
+    }
 }

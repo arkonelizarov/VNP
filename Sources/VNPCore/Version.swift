@@ -24,3 +24,19 @@ public struct Version: Comparable, CustomStringConvertible, Sendable {
 
     public static func == (a: Version, b: Version) -> Bool { !(a < b) && !(b < a) }
 }
+
+/// What an app on disk says about itself. Read from the file every time: `Bundle` remembers its
+/// first answer for a path, even after the app there was replaced.
+public struct AppInfo {
+    public let identifier: String
+    public let version: Version
+
+    public init?(app: URL) {
+        guard let data = try? Data(contentsOf: app.appending(path: "Contents/Info.plist")),
+              let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let identifier = info["CFBundleIdentifier"] as? String,
+              let version = Version(info["CFBundleShortVersionString"] as? String ?? "") else { return nil }
+        self.identifier = identifier
+        self.version = version
+    }
+}

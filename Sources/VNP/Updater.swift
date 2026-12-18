@@ -141,9 +141,7 @@ final class Updater {
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw TunnelError("The download is not signed by VNP's developer.")
         }
-        let info = Bundle(url: app)?.infoDictionary
-        guard info?["CFBundleIdentifier"] as? String == bundleID,
-              Version(info?["CFBundleShortVersionString"] as? String ?? "") == version else {
+        guard let info = AppInfo(app: app), info.identifier == bundleID, info.version == version else {
             throw TunnelError("The download is not the expected version.")
         }
     }
