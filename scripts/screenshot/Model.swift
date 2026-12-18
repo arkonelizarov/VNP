@@ -14,17 +14,18 @@ struct Server: Identifiable, Equatable {
 
 @MainActor final class AppModel: ObservableObject {
     static var count = 1
+    static var connected = true
     @Published var servers = Array([
-        Server(name: "Home", endpoint: "vpn.example.com:51820", status: .connected, isAutoConnect: true),
+        Server(name: "Home", endpoint: "vpn.example.com:51820", status: connected ? .connected : .disconnected, isAutoConnect: true),
         Server(name: "Office", endpoint: "office.example.com:51820", status: .disconnected, isAutoConnect: false),
     ].prefix(count))
-    @Published var statistics: TunnelStatistics? = TunnelStatistics(runtime: "rx_bytes=48200000\ntx_bytes=6100000\nlast_handshake_time_sec=1700000000")
+    @Published var statistics: TunnelStatistics? = !connected ? nil : TunnelStatistics(runtime: "rx_bytes=48200000\ntx_bytes=6100000\nlast_handshake_time_sec=1700000000")
     @Published var message: String?
     @Published var autoLaunch = true
     @Published var autoUpdate = true
     var extensionState = ExtensionInstaller.State.ready
     var selected: Server? { servers.first }
-    var active: Server? { servers.first }
+    var active: Server? { servers.first(where: \.isOn) }
     var current: Server? { servers.first }
     var isBusy: Bool { false }
     func openExtensionSettings() {}

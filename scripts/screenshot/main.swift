@@ -1,4 +1,4 @@
-// Usage: screenshot OUTPUT.png NUMBER_OF_SERVERS. Draws the panel in light mode with a soft shadow.
+// Usage: screenshot OUTPUT.png NUMBER_OF_SERVERS [off]. Draws the panel in light mode with a soft shadow.
 import AppKit
 import SwiftUI
 
@@ -14,6 +14,7 @@ MainActor.assumeIsolated {
     NSApp.setActivationPolicy(.accessory)
     NSApp.appearance = NSAppearance(named: .aqua)
     AppModel.count = Int(CommandLine.arguments[2]) ?? 1
+    AppModel.connected = CommandLine.arguments.count < 4
     let view = NSHostingView(rootView: PanelView(model: AppModel()).environment(\.controlActiveState, .key))
     view.frame = NSRect(origin: .zero, size: view.fittingSize)
     let window = KeyWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)

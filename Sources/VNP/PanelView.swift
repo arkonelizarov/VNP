@@ -23,22 +23,18 @@ struct PanelView: View {
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
     }
 
+    /// One line that never changes height: status on the left, traffic on the right.
     private var header: some View {
-        HStack(spacing: 10) {
-            Image(nsImage: Logo.menuBarImage(connected: isConnected))
-                .renderingMode(.template)
-                .resizable()
-                .frame(width: 33, height: 22)
-                .foregroundStyle(isConnected ? Color.green : .secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.headline)
-                if let traffic { Text(traffic).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
-            }
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.headline)
+            Spacer(minLength: 8)
+            Text(traffic ?? " ")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
         }
     }
-
-    private var isConnected: Bool { model.active?.status == .connected }
 
     private var title: String {
         switch model.current?.status {
@@ -88,6 +84,8 @@ struct PanelView: View {
         .padding(.horizontal, -8)
     }
 
+    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
+
     private var footer: some View {
         HStack(spacing: 14) {
             Menu {
@@ -101,9 +99,10 @@ struct PanelView: View {
             .fixedSize()
             .help("Add a server")
             .accessibilityLabel("Add a server")
+            Text(version).font(.caption).foregroundStyle(.tertiary)
             Spacer()
             IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
-            IconToggle(isOn: $model.autoUpdate, icon: "arrow.triangle.2.circlepath", name: "Auto-update")
+            IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
