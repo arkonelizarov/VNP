@@ -7,6 +7,12 @@ cd "$(dirname "$0")/.."
 root=$PWD
 mkdir -p build/engine build/VNP.iconset build/tools
 
+# The tests need neither the engine nor the icon.
+if [[ ${1:-} == --test ]]; then
+	xcodegen generate --quiet
+	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex
+fi
+
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
 # timers keep running while the Mac sleeps).
 if [[ ! -f build/engine/libwg-go.a || Vendor/WireGuard/WireGuardKitGo/go.mod -nt build/engine/libwg-go.a ]]; then
@@ -19,10 +25,6 @@ swiftc -swift-version 6 -parse-as-library -o build/tools/icon Sources/VNP/Logo.s
 build/tools/icon build/VNP.iconset
 iconutil -c icns build/VNP.iconset -o build/VNP.icns
 xcodegen generate --quiet
-
-if [[ ${1:-} == --test ]]; then
-	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex
-fi
 
 if [[ ${1:-} == --release ]]; then
 	archive=build/release.noindex/VNP.xcarchive

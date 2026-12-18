@@ -11,11 +11,13 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            notes
-            if model.servers.isEmpty {
+            if model.servers.isEmpty, model.extensionState == .needsApproval {
+                approval
+            } else if model.servers.isEmpty {
                 Text("Click + to add your .conf file.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .frame(height: 18)
             } else {
                 servers
             }
@@ -25,19 +27,48 @@ struct PanelView: View {
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .background(WindowObserver { model.isPanelOpen = $0 })
     }
 
-    /// One line that never changes height: status on the left, traffic on the right.
+    /// One line that never changes height: status on the left, traffic on the right. Something that
+    /// needs attention and is not about one server takes the status's place.
     private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.headline)
-            Spacer(minLength: 8)
-            Text(traffic ?? " ")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .fixedSize()
+        Group {
+            if !model.servers.isEmpty, model.extensionState == .needsApproval {
+                approval
+            } else if let problem {
+                NoticeLine(text: problem).font(.callout.weight(.semibold))
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(title).font(.headline)
+                    Spacer(minLength: 8)
+                    Text(traffic ?? " ")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accessibilityHidden(traffic == nil)
+                }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 19)
+    }
+
+    private var problem: String? {
+        if case .failed(let reason) = model.extensionState { return reason }
+        return model.notice?.server == nil ? model.notice?.text : nil
+    }
+
+    private var approval: some View {
+        HStack(spacing: 6) {
+            Text("Allow VNP in System Settings.").font(.callout).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Button("Open") { model.openExtensionSettings() }
+                .controlSize(.small)
+                .accessibilityHint("Opens Login Items & Extensions. VNP is under Network Extensions.")
+        }
+        .frame(height: 18)
     }
 
     private var title: String {
@@ -45,7 +76,7 @@ struct PanelView: View {
         case .connecting: "Connecting…"
         case .reasserting: "Reconnecting…"
         case .disconnecting: "Disconnecting…"
-        case .connected: model.statistics?.lastHandshake == nil ? "Waiting for server" : "Connected"
+        case .connected: model.statistics.map { $0.lastHandshake == nil } == true ? "Waiting for server" : "Connected"
         default: "Disconnected"
         }
     }
@@ -54,25 +85,6 @@ struct PanelView: View {
     private var traffic: String? {
         guard let statistics = model.statistics, model.active != nil else { return nil }
         return "↓\u{2009}\(format(statistics.received))   ↑\u{2009}\(format(statistics.sent))"
-    }
-
-    @ViewBuilder private var notes: some View {
-        switch model.extensionState {
-        case .needsApproval:
-            HStack(alignment: .center) {
-                Note(icon: "lock.fill", tint: .orange,
-                     text: "Allow VNP once in System Settings, under Login Items & Extensions → Network Extensions.")
-                Spacer(minLength: 4)
-                Button("Open") { model.openExtensionSettings() }
-            }
-        case .failed(let reason):
-            Note(icon: "exclamationmark.triangle.fill", tint: .orange, text: reason)
-        case .starting, .ready:
-            EmptyView()
-        }
-        if let message = model.message {
-            Note(icon: "info.circle.fill", tint: .secondary, text: message)
-        }
     }
 
     @ViewBuilder private var servers: some View {
@@ -96,13 +108,12 @@ struct PanelView: View {
                 Button("From .conf File…") { model.importFiles() }
                 Button("From Clipboard") { model.importClipboard() }
             } label: {
-                Image(systemName: "plus")
+                Label("Add a server", systemImage: "plus").labelStyle(.iconOnly)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Add a server")
-            .accessibilityLabel("Add a server")
             Spacer()
                 .overlay(alignment: .trailing) { tip }
             IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
@@ -113,6 +124,7 @@ struct PanelView: View {
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
+                .keyboardShortcut("q")
                 .onHover { hover(.quit, $0) }
                 .accessibilityLabel("Quit VNP")
         }
@@ -185,41 +197,55 @@ private struct ServerRow: View {
         HStack(spacing: 8) {
             Button { toggle() } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(server.name)
-                    Text(server.endpoint).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    Text(server.name).lineLimit(1)
+                    Group {
+                        if let notice {
+                            NoticeLine(text: notice)
+                        } else {
+                            Text(server.endpoint).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        }
+                    }
+                    .font(.caption)
+                    .frame(height: 15)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // The switch does the same; one of them is enough for the keyboard and VoiceOver.
+            .focusable(false)
+            .accessibilityHidden(true)
             Toggle(server.name, isOn: Binding(get: { server.isOn }, set: { _ in toggle() }))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .tint(.green)
                 .labelsHidden()
+                .accessibilityHint(notice ?? server.endpoint)
+                .accessibilityAction(named: "Delete") { model.remove(server) }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(server.isOn ? Color.green.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contextMenu { Button("Delete…", role: .destructive) { model.remove(server) } }
-        .accessibilityAction(named: "Delete") { model.remove(server) }
         .disabled(model.isBusy)
     }
+
+    private var notice: String? { model.notice?.server == server.name ? model.notice?.text : nil }
 
     private func toggle() {
         if server.isOn { model.toggle() } else { model.connect(server.name) }
     }
 }
 
-private struct Note: View {
-    let icon: String
-    let tint: Color
+/// One line with a warning sign. The pointer shows the whole text when it does not fit.
+private struct NoticeLine: View {
     let text: String
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: icon).foregroundStyle(tint).accessibilityHidden(true)
-            Text(text).font(.caption).fixedSize(horizontal: false, vertical: true)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+            Text(text).lineLimit(1).truncationMode(.tail)
         }
+        .help(text)
     }
 }

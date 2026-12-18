@@ -17,7 +17,16 @@ struct Server: Identifiable, Equatable {
 final class AppModel: ObservableObject {
     @Published private(set) var servers: [Server] = []
     @Published private(set) var statistics: TunnelStatistics?
-    @Published var message: String?
+    @Published private(set) var notice: Notice?
+    /// Traffic is only read while someone can see it.
+    var isPanelOpen = false {
+        didSet {
+            guard isPanelOpen != oldValue else { return }
+            // A server's notice stays until the next try; anything else has been read by now.
+            if !isPanelOpen, notice?.server == nil { notice = nil }
+            updateStatisticsLoop()
+        }
+    }
     @Published var selectedName: String? {
         didSet { UserDefaults.standard.set(selectedName, forKey: "selected") }
     }
@@ -40,6 +49,7 @@ final class AppModel: ObservableObject {
 
     private var tunnels: [SystemTunnel] = []
     private var lastStatus: [String: NEVPNStatus] = [:]
+    private var statisticsLoop: Task<Void, Never>?
     private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".network"
     private let client: ConfigClient
     private let installer = ExtensionInstaller()
@@ -80,10 +90,17 @@ final class AppModel: ObservableObject {
                 await self.reload()
             }
         }
-        Task { [weak self] in
-            while let self {
-                let tunnel = self.tunnels.first { $0.status == .connected }
-                let new = await tunnel?.statistics()
+    }
+
+    private func updateStatisticsLoop() {
+        statisticsLoop?.cancel()
+        statisticsLoop = nil
+        guard let tunnel = tunnels.first(where: { $0.status == .connected }) else { return statistics = nil }
+        guard isPanelOpen else { return }
+        statisticsLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                let new = await tunnel.statistics()
+                guard let self, !Task.isCancelled else { return }
                 if self.statistics != new { self.statistics = new }
                 try? await Task.sleep(for: .seconds(2))
             }
@@ -93,7 +110,7 @@ final class AppModel: ObservableObject {
     private func start() async {
         await reload()
         for tunnel in tunnels {
-            do { try await tunnel.migrate(extensionID: extensionID, client: client) } catch { message = error.localizedDescription }
+            do { try await tunnel.migrate(extensionID: extensionID, client: client) } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
         }
         publish()
         // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
@@ -101,8 +118,9 @@ final class AppModel: ObservableObject {
     }
 
     private func reload() async {
-        do { tunnels = try await SystemTunnel.loadAll() } catch { message = error.localizedDescription }
+        do { tunnels = try await SystemTunnel.loadAll() } catch { notice = Notice(text: error.localizedDescription) }
         publish()
+        updateStatisticsLoop()
     }
 
     private func publish() {
@@ -114,13 +132,16 @@ final class AppModel: ObservableObject {
 
     private func statusChanged() async {
         publish()
+        updateStatisticsLoop()
         for tunnel in tunnels {
             let old = lastStatus.updateValue(tunnel.status, forKey: tunnel.name)
             if tunnel.status == .connected, old != .connected {
-                message = nil
+                if notice?.server == tunnel.name { notice = nil }
                 try? await tunnel.finishMigration()
             }
-            if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() { message = reason }
+            if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
+                notice = Notice(server: tunnel.name, text: reason)
+            }
         }
     }
 
@@ -145,9 +166,9 @@ final class AppModel: ObservableObject {
 
     private func run(_ name: String, _ action: @escaping @MainActor (SystemTunnel) async throws -> Void) {
         guard let tunnel = tunnels.first(where: { $0.name == name }) else { return }
-        message = nil
+        notice = nil
         Task {
-            do { try await action(tunnel) } catch { message = error.localizedDescription }
+            do { try await action(tunnel) } catch { notice = Notice(server: name, text: error.localizedDescription) }
             publish()
         }
     }
@@ -158,7 +179,7 @@ final class AppModel: ObservableObject {
             if autoLaunch, service.status != .enabled { try service.register() }
             if !autoLaunch, service.status == .enabled { try service.unregister() }
         } catch {
-            message = "Could not change the login item: \(error.localizedDescription)"
+            notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)")
         }
     }
 
@@ -184,24 +205,24 @@ final class AppModel: ObservableObject {
         Task {
             for url in urls {
                 do { try await add(String(contentsOf: url, encoding: .utf8), name: url.deletingPathExtension().lastPathComponent) }
-                catch { message = "\(url.lastPathComponent): \(error.localizedDescription)" }
+                catch { notice = Notice(text: "\(url.lastPathComponent): \(error.localizedDescription)") }
             }
         }
     }
 
     func importClipboard() {
         guard let text = NSPasteboard.general.string(forType: .string) else {
-            message = "There is no text on the clipboard."
+            notice = Notice(text: "The clipboard has no text.")
             return
         }
-        do { _ = try TunnelConfig(parsing: text) } catch { return message = error.localizedDescription }
+        do { _ = try TunnelConfig(parsing: text) } catch { return notice = Notice(text: error.localizedDescription) }
         guard let name = askName() else { return }
         Task {
             do {
                 try await add(text, name: name)
                 // The config holds a private key: do not leave it on the clipboard.
                 NSPasteboard.general.clearContents()
-            } catch { message = error.localizedDescription }
+            } catch { notice = Notice(text: error.localizedDescription) }
         }
     }
 
@@ -220,8 +241,8 @@ final class AppModel: ObservableObject {
     }
 
     private func add(_ text: String, name: String) async throws {
-        guard extensionState == .ready else { throw TunnelError("Allow VNP in System Settings first, then add the config.") }
-        message = nil
+        guard extensionState == .ready else { throw TunnelError("Allow VNP in System Settings first.") }
+        notice = nil
         let config = try TunnelConfig(parsing: text)
         tunnels = try await SystemTunnel.loadAll()
         let base = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "WireGuard" : name
@@ -236,13 +257,13 @@ final class AppModel: ObservableObject {
         await reload()
         selectedName = unique
         if config.hadScripts {
-            message = "“\(unique)” was added without its PostUp/PostDown scripts. VNP does not run them."
+            notice = Notice(server: unique, text: "Added without its scripts")
         }
     }
 
     func remove(_ server: Server) {
         guard !server.isOn else {
-            message = "Disconnect “\(server.name)” first."
+            notice = Notice(server: server.name, text: "Turn it off before deleting")
             return
         }
         let alert = NSAlert()
@@ -254,7 +275,7 @@ final class AppModel: ObservableObject {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             do { try await tunnels.first { $0.name == server.name }?.remove(client: client) }
-            catch { message = error.localizedDescription }
+            catch { notice = Notice(server: server.name, text: error.localizedDescription) }
             await reload()
         }
     }

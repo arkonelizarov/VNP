@@ -21,13 +21,13 @@ final class ExtensionInstaller: NSObject, OSSystemExtensionRequestDelegate {
     nonisolated func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) { report(.needsApproval) }
 
     nonisolated func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
-        report(result == .completed ? .ready : .failed("Restart your Mac to finish updating VNP."))
+        report(result == .completed ? .ready : .failed("Restart your Mac to finish the update."))
     }
 
     nonisolated func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
         let isMisplaced = (error as? OSSystemExtensionError)?.code == .unsupportedParentBundleLocation
-        report(.failed(isMisplaced ? "Move VNP to the Applications folder, then open it again."
-                                   : "macOS did not start VNP's network extension: \(error.localizedDescription)"))
+        report(.failed(isMisplaced ? "Move VNP to the Applications folder."
+                                   : "macOS did not start VNP: \(error.localizedDescription)"))
     }
 
     // The request's queue is the main queue.

@@ -20,7 +20,8 @@ struct Server: Identifiable, Equatable {
         Server(name: "Office", endpoint: "office.example.com:51820", status: .disconnected, isAutoConnect: false),
     ].prefix(count))
     @Published var statistics: TunnelStatistics? = !connected ? nil : TunnelStatistics(runtime: "rx_bytes=48200000\ntx_bytes=6100000\nlast_handshake_time_sec=1700000000")
-    @Published var message: String?
+    @Published var notice: Notice?
+    var isPanelOpen = false
     @Published var autoLaunch = true
     @Published var autoUpdate = true
     @Published var updateNote: String?
