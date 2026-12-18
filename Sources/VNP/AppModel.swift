@@ -179,6 +179,7 @@ final class AppModel: ObservableObject {
             // Coming back from a short drop is still the same connection.
             if tunnel.status == .connected, old != .connected, old != .reasserting {
                 if notice?.server == tunnel.name, notice?.text != Self.withoutScripts { notice = nil }
+                // If it fails, the old key stays known and goes at the next connection.
                 try? await tunnel.finishMigration()
                 // Its address may have been out of reach when VNP opened.
                 await protect(tunnel)
@@ -257,12 +258,23 @@ final class AppModel: ObservableObject {
         importFiles(panel.urls)
     }
 
-    func importFiles(_ urls: [URL]) {
+    /// `isAsking` is for files that were opened with VNP and not chosen in it: a double click on a download
+    /// must not add a server, let alone turn it on, without a word.
+    func importFiles(_ urls: [URL], isAsking: Bool = false) {
         notice = nil
         Task {
             for url in urls {
-                do { try await add(String(contentsOf: url, encoding: .utf8), name: url.deletingPathExtension().lastPathComponent) }
-                catch { notice = Notice(text: "\(url.lastPathComponent): \(error.localizedDescription)") }
+                let name = url.deletingPathExtension().lastPathComponent
+                do {
+                    let text = try TunnelConfig.text(of: url)
+                    if isAsking {
+                        let config = try TunnelConfig(parsing: text)
+                        // Right after launch the list may not be known yet, and the question depends on it.
+                        tunnels = try await SystemTunnel.loadAll()
+                        guard confirm(config, name: name) else { return }
+                    }
+                    try await add(text, name: name)
+                } catch { notice = Notice(text: "\(url.lastPathComponent): \(error.localizedDescription)") }
             }
         }
     }
@@ -282,6 +294,20 @@ final class AppModel: ObservableObject {
                 NSPasteboard.general.clearContents()
             } catch { notice = Notice(text: error.localizedDescription) }
         }
+    }
+
+    /// The name and the addresses come from the file, so they are shown cut to a sensible length.
+    private func confirm(_ config: TunnelConfig, name: String) -> Bool {
+        let servers = config.endpoints
+        let alert = NSAlert()
+        alert.messageText = "Add “\(name.components(separatedBy: .newlines).joined(separator: " ").prefix(60))”?"
+        alert.informativeText = "Server: " + servers.prefix(3).joined(separator: ", ") + (servers.count > 3 ? " and \(servers.count - 3) more" : "")
+            + "\n\nThe owner of a VPN server can see where you connect. Add only a config you trust."
+            + (tunnels.isEmpty ? " It turns on right away." : "")
+        alert.addButton(withTitle: "Add")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     private static let withoutScripts = "Added without its scripts"

@@ -12,8 +12,13 @@ final class Updater {
     private let team: String
     private let bundleID = Bundle.main.bundleIdentifier ?? ""
     private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
-    /// Keeps no cache or cookies on the Mac.
-    private let session = URLSession(configuration: .ephemeral)
+    private let session: URLSession = {
+        // Keeps no cache or cookies on the Mac.
+        let configuration = URLSessionConfiguration.ephemeral
+        // However slowly the answer comes, a check ends.
+        configuration.timeoutIntervalForResource = 600
+        return URLSession(configuration: configuration)
+    }()
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
@@ -112,15 +117,10 @@ final class Updater {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "VNP.zip")
         try zip.write(to: file)
-        let unzip = Process()
-        unzip.executableURL = URL(filePath: "/usr/bin/ditto")
-        unzip.arguments = ["-x", "-k", file.path, folder.path]
-        try unzip.run()
-        unzip.waitUntilExit()
-        let app = folder.appending(path: "VNP.app")
-        guard unzip.terminationStatus == 0, FileManager.default.fileExists(atPath: app.path) else {
-            throw TunnelError("The download is not a VNP app.")
-        }
+        let unpacked = folder.appending(path: "unpacked")
+        try await Unpack.zip(file, to: unpacked)
+        let app = unpacked.appending(path: "VNP.app")
+        guard FileManager.default.fileExists(atPath: app.path) else { throw TunnelError("The download is not a VNP app.") }
         return app
     }
 

@@ -41,7 +41,7 @@ The rules VNP is built and reviewed by. Short version: [SECURITY-STANDARD-SUMMAR
 
 ### Config
 
-- 3.10. Only known keys with checked values are accepted, and the file is written anew from them.
+- 3.10. Only known keys with checked values are accepted, and the file is written anew from them. Its size and the number of servers in it are limited. A file opened with VNP from Finder is added only after a question that names the server.
 - 3.11. `PreUp`, `PostUp`, `PreDown` and `PostDown` are never run, and the person is told.
 - 3.12. The extension parses what it is sent by itself and does not trust the app.
 
@@ -78,6 +78,7 @@ The rules VNP is built and reviewed by. Short version: [SECURITY-STANDARD-SUMMAR
 - 7.3. If the config sets no DNS, the router may see the names of sites.
 - 7.4. The home network can be reached around the VPN.
 - 7.5. If a profile is deleted in System Settings and not in VNP, the extension still has its key. VNP does not erase it by itself: macOS sometimes answers with an empty list, and then all keys would be lost.
+- 7.6. macOS itself keeps a few things outside any VPN: what it needs to join a network, Apple push notifications, and connections to devices nearby, such as an iPhone.
 
 ## 8. Checklist
 

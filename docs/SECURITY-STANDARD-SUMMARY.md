@@ -21,7 +21,7 @@ The short version. All the rules: [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 - 2.1. If all your internet goes through the VPN, nothing goes around it when the connection drops, during sleep or when the network changes. Section 6 names the exceptions.
 - 2.2. If the protection did not turn on, VNP says so.
 - 2.3. The key is kept where ordinary programs cannot look, and it is not shown in the window.
-- 2.4. Someone else's config file cannot run a program on your Mac.
+- 2.4. Someone else's config file cannot run a program on your Mac. If you open one from Finder, VNP asks before it adds the server.
 - 2.5. Only the real VNP can talk to the protected part of VNP.
 
 ## 3. What is stored
@@ -47,3 +47,4 @@ The short version. All the rules: [SECURITY-STANDARD.md](SECURITY-STANDARD.md).
 - 6.3. In the seconds of a reconnect or an update, macOS may let a little data through.
 - 6.4. A printer and other devices on your home network can be reached around the VPN. This is on purpose.
 - 6.5. Delete servers in VNP. If you delete the profile in System Settings, the key stays on the Mac.
+- 6.6. macOS itself keeps a few things outside the VPN: joining a network, Apple push notifications, and connections to your devices nearby, such as an iPhone.
