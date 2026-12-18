@@ -61,10 +61,17 @@ public final class SystemTunnel {
         manager.connection.stopVPNTunnel()
     }
 
-    /// Another server was turned on: macOS must not bring this one back on its own.
-    public func pauseAutoConnect() async throws {
-        if isAutoConnect || manager.isOnDemandEnabled { try await setAutoConnect(false) }
+    /// Turns this server on in place of the others. macOS would keep a server that carries only
+    /// some addresses on next to the new one, so each is turned off first.
+    public func connect(insteadOf others: [SystemTunnel], client: some ConfigKeeping) async throws {
+        try await prepare(client: client)
+        for other in others where other.isAutoConnect || other.manager.isOnDemandEnabled || !other.isOff { try await other.disconnect() }
+        let end = ContinuousClock.now + .seconds(10)
+        while !others.allSatisfy(\.isOff), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
+        try await connect()
     }
+
+    private var isOff: Bool { [.disconnected, .invalid].contains(status) }
 
     /// Why the last connection ended, if macOS knows.
     public func lastError() async -> String? {

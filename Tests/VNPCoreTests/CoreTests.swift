@@ -270,6 +270,19 @@ private struct FakeClient: ConfigKeeping {
         await #expect(throws: TunnelError.serverNotFound) { try await tunnel(manager, keep: true).prepare(client: lost) }
     }
 
+    @Test func turnsTheOthersOffOnlyWhenTheNewServerCanBeFound() async throws {
+        let old = FakeManager(), new = FakeManager(), idle = FakeManager()
+        let others = [tunnel(old), tunnel(idle)], lost = FakeClient(isWorking: true, isFull: true, names: ["nowhere.invalid"])
+        old.isOnDemandEnabled = true
+        _ = tunnel(new)
+        new.protocolConfiguration?.includeAllNetworks = true
+        await #expect(throws: TunnelError.serverNotFound) { try await tunnel(new, keep: true).connect(insteadOf: others, client: lost) }
+        #expect(old.isOnDemandEnabled && old.saves == 0 && new.saves == 0)
+        // Starting a profile macOS does not know fails, but by then the old server must be off.
+        try? await tunnel(new, keep: true).connect(insteadOf: others, client: FakeClient(isWorking: true))
+        #expect(!old.isOnDemandEnabled && old.saves == 1 && idle.saves == 0 && new.isOnDemandEnabled)
+    }
+
     @Test func removesTheServerAfterItsConfig() async throws {
         let manager = FakeManager()
         try await tunnel(manager).remove(client: FakeClient(isWorking: true))
