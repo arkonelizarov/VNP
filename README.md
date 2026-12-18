@@ -51,4 +51,4 @@ Your VPN traffic goes to your server. VNP also asks GitHub for new versions, unl
 
 ---
 
-<sub>Based on [WireGuard](https://www.wireguard.com) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE) · WireGuard is a registered trademark of Jason A. Donenfeld. VNP is not affiliated with or endorsed by the WireGuard project.</sub>
+<sub>Based on [WireGuard](https://www.wireguard.com) · [Security](docs/SECURITY-STANDARD-SUMMARY.md) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE) · WireGuard is a registered trademark of Jason A. Donenfeld. VNP is not affiliated with or endorsed by the WireGuard project.</sub>

@@ -11,3 +11,4 @@ Config/Local.xcconfig
 Config/*.plist
 Config/*.entitlements
 VNP.xcodeproj/
+docs/ru/
