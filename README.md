@@ -31,6 +31,8 @@ That's all. One small window in the menu bar, and no other settings.
 
 You only do this once. VNP needs a Mac with Apple silicon and macOS 14 or later.
 
+To remove VNP, right-click each server and delete it, then move VNP to the Trash. Your configs and keys go with the servers; only VNP's settings stay on the Mac.
+
 ---
 
 <sub>Based on [WireGuard](https://www.wireguard.com) · [For developers](docs/DEVELOPMENT.md) · [MIT License](LICENSE) · WireGuard is a registered trademark of Jason A. Donenfeld. VNP is not affiliated with or endorsed by the WireGuard project.</sub>

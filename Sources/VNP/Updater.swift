@@ -10,6 +10,8 @@ final class Updater {
     private let team: String
     private let bundleID = Bundle.main.bundleIdentifier ?? ""
     private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
+    /// Keeps no cache or cookies on the Mac.
+    private let session = URLSession(configuration: .ephemeral)
     private var isRunning = false
     private var clearing: Task<Void, Never>?
     private var isEnabled: @MainActor () -> Bool = { false }
@@ -73,10 +75,10 @@ final class Updater {
 
     private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
-        // Otherwise an answer up to a minute old may come from the cache.
+        // Otherwise an answer up to a minute old may come from a cache.
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("GitHub did not answer.") }
         struct Asset: Decodable { let name: String; let browser_download_url: URL }
         struct Body: Decodable { let tag_name: String; let assets: [Asset] }
@@ -88,7 +90,7 @@ final class Updater {
     }
 
     private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let (file, response) = try await URLSession.shared.download(from: release.zip)
+        let (file, response) = try await session.download(from: release.zip)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let unzip = Process()
