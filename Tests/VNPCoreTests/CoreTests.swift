@@ -188,6 +188,61 @@ private struct FakeClient: ConfigKeeping {
     }
 }
 
+@MainActor private final class FakeLogin: LoginService {
+    var isOn = false, isBlocked = false, isFailing = false, registrations = 0
+    func register() throws {
+        registrations += 1
+        if isFailing { throw TunnelError("macOS refused.") }
+        isOn = true
+    }
+    func unregister() { isOn = false }
+}
+
+@MainActor @Suite struct LoginItemTests {
+    private let service = FakeLogin()
+    private let defaults: UserDefaults
+
+    init() throws { defaults = try #require(UserDefaults(suiteName: "vnp-test-" + UUID().uuidString)) }
+
+    /// Each call is one more start of the app.
+    private func start() throws -> LoginItem {
+        let item = LoginItem(service: service, defaults: defaults)
+        try item.start()
+        return item
+    }
+
+    @Test func isOnAfterTheFirstStart() throws {
+        #expect(try start().isOn)
+        #expect(try start().isOn && service.registrations == 1)
+    }
+
+    @Test func staysOffOnceTurnedOff() throws {
+        #expect(try start().set(false))
+        #expect(try !start().isOn)
+        #expect(try start().set(true) && service.isOn)
+    }
+
+    @Test func respectsSystemSettings() throws {
+        _ = try start()
+        service.isOn = false
+        service.isBlocked = true
+        #expect(try !start().set(true))
+        #expect(!service.isOn && service.registrations == 1)
+    }
+
+    @Test func keepsWhatWasTurnedOffBeforeTheUpdate() throws {
+        defaults.set(false, forKey: "autoLaunch")
+        #expect(try !start().isOn && service.registrations == 0)
+    }
+
+    @Test func triesAgainAfterAFailure() throws {
+        service.isFailing = true
+        #expect(throws: TunnelError.self) { try start() }
+        service.isFailing = false
+        #expect(try start().isOn)
+    }
+}
+
 @Suite struct VersionTests {
     @Test func comparesReleases() throws {
         #expect(try #require(Version("v0.3.0")) < #require(Version("0.4.0")))
