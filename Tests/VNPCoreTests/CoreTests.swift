@@ -94,3 +94,12 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 }
+
+@Suite struct VersionTests {
+    @Test func comparesReleases() throws {
+        #expect(try #require(Version("v0.3.0")) < #require(Version("0.4.0")))
+        #expect(try #require(Version("0.10.0")) > #require(Version("0.9.9")))
+        #expect(try #require(Version("1.0")) == #require(Version("1.0.0")))
+        #expect(Version("") == nil && Version("v1.x") == nil && Version("1.-2") == nil && Version("1..2") == nil)
+    }
+}

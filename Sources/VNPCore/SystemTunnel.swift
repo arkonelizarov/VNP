@@ -39,21 +39,21 @@ public final class SystemTunnel {
         return tunnel
     }
 
+    /// A server that is on stays on: macOS reconnects it after drops, sleep and restarts.
     public func connect() async throws {
-        manager.isEnabled = true
-        try await save(onDemand: isAutoConnect)
+        try await setAutoConnect(true)
         try manager.connection.startVPNTunnel()
     }
 
-    /// On-demand would bring the tunnel right back, so it is paused until the next connect.
+    /// A server that is off stays off until the user turns it on again.
     public func disconnect() async throws {
-        if manager.isOnDemandEnabled { try await save(onDemand: false) }
+        try await setAutoConnect(false)
         manager.connection.stopVPNTunnel()
     }
 
-    /// Another server was chosen: macOS must not bring this one back on its own.
+    /// Another server was turned on: macOS must not bring this one back on its own.
     public func pauseAutoConnect() async throws {
-        if manager.isOnDemandEnabled { try await save(onDemand: false) }
+        if isAutoConnect || manager.isOnDemandEnabled { try await setAutoConnect(false) }
     }
 
     /// Why the last connection ended, if macOS knows.

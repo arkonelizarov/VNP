@@ -13,7 +13,10 @@ Create `Config/Local.xcconfig` with your team and your own bundle ID:
 ```
 DEVELOPMENT_TEAM = ABCDE12345
 VNP_BUNDLE_ID = com.example.vnp
+VNP_UPDATE_REPOSITORY = your-name/your-repo
 ```
+
+Leave `VNP_UPDATE_REPOSITORY` out to build without updates.
 
 | Command | What it does |
 | --- | --- |
@@ -29,6 +32,13 @@ VNP uses the VPN support built into macOS (Network Extension) and WireGuard's ow
 - Configs contain private keys, so VNP's system extension keeps them in its own folder, readable by the system only.
 - `PreUp`, `PostUp`, `PreDown` and `PostDown` scripts are never run.
 - AmneziaWG configs are not supported.
+
+## Updates
+
+Every six hours VNP asks GitHub for the latest release of `VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads
+`VNP.zip`, checks that the app is signed by the same team's Developer ID, notarized by Apple and has the promised
+version, then swaps itself in place and reopens. Anything else is ignored. To ship an update, publish a release with a
+tag such as `v0.5.0` and attach the `VNP.zip` from `scripts/build.sh --release`.
 
 ## Third-party work
 

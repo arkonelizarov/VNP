@@ -2,4 +2,6 @@
 //   DEVELOPMENT_TEAM = ABCDE12345
 //   VNP_BUNDLE_ID = com.example.vnp
 VNP_BUNDLE_ID = com.example.vnp
+// GitHub repository to install updates from; empty turns updates off.
+VNP_UPDATE_REPOSITORY =
 #include? "Local.xcconfig"

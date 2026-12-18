@@ -7,30 +7,18 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
-            if let statistics = model.statistics { TrafficRow(traffic: statistics) }
-            switch model.extensionState {
-            case .needsApproval:
-                HStack(alignment: .center) {
-                    Note(icon: "lock.fill", tint: .orange,
-                         text: "Allow VNP once in System Settings, under Login Items & Extensions → Network Extensions.")
-                    Spacer(minLength: 4)
-                    Button("Open") { model.openExtensionSettings() }
-                }
-            case .failed(let reason):
-                Note(icon: "exclamationmark.triangle.fill", tint: .orange, text: reason)
-            case .starting, .ready:
-                EmptyView()
+            notes
+            if model.servers.isEmpty {
+                Text("Click + to add your .conf file.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                servers
             }
-            if let message = model.message {
-                Note(icon: "info.circle.fill", tint: .secondary, text: message)
-            }
-            Divider()
-            servers
-            Divider()
             footer
         }
         .padding(14)
-        .frame(width: 300)
+        .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
     }
@@ -45,15 +33,7 @@ struct PanelView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 4)
-            if model.isBusy {
-                ProgressView().controlSize(.small)
-            } else {
-                Button(model.active == nil ? "Connect" : "Disconnect") { model.toggle() }
-                    .disabled(model.selected == nil)
-                    .keyboardShortcut(.defaultAction)
+                if let traffic { Text(traffic).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1) }
             }
         }
     }
@@ -70,110 +50,148 @@ struct PanelView: View {
         }
     }
 
-    private var subtitle: String { model.current?.name ?? "Add a config to start" }
+    /// Traffic while connected. The server's name is already in the list, or there is only one.
+    private var traffic: String? {
+        guard let statistics = model.statistics, model.active != nil else { return nil }
+        return "↓\u{2009}\(format(statistics.received))   ↑\u{2009}\(format(statistics.sent))"
+    }
+
+    @ViewBuilder private var notes: some View {
+        switch model.extensionState {
+        case .needsApproval:
+            HStack(alignment: .center) {
+                Note(icon: "lock.fill", tint: .orange,
+                     text: "Allow VNP once in System Settings, under Login Items & Extensions → Network Extensions.")
+                Spacer(minLength: 4)
+                Button("Open") { model.openExtensionSettings() }
+            }
+        case .failed(let reason):
+            Note(icon: "exclamationmark.triangle.fill", tint: .orange, text: reason)
+        case .starting, .ready:
+            EmptyView()
+        }
+        if let message = model.message {
+            Note(icon: "info.circle.fill", tint: .secondary, text: message)
+        }
+    }
 
     @ViewBuilder private var servers: some View {
-        if model.servers.isEmpty {
-            Text("No servers yet. Add a .conf file or paste a config from the clipboard.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        } else if model.servers.count > 6 {
-            ScrollView { rows }.frame(height: 250)
-        } else {
-            rows
-        }
+        if model.servers.count > 6 { ScrollView { rows }.frame(height: 220) } else { rows }
     }
 
     private var rows: some View {
         VStack(spacing: 2) {
             ForEach(model.servers) { server in
-                ServerRow(server: server,
-                          isSelected: server.name == model.selected?.name,
-                          autoConnect: Binding(get: { server.isAutoConnect }, set: { model.setAutoConnect($0, for: server.name) }),
-                          select: { model.selectedName = server.name },
-                          connect: { model.connect(server.name) },
-                          remove: { model.remove(server) })
+                ServerRow(model: model, server: server)
             }
         }
+        .padding(.horizontal, -8)
     }
 
     private var footer: some View {
-        HStack {
-            Menu("Add") {
+        HStack(spacing: 14) {
+            Menu {
                 Button("From .conf File…") { model.importFiles() }
                 Button("From Clipboard") { model.importClipboard() }
-            }
-            .fixedSize()
-            Spacer()
-            Toggle("Auto-launch", isOn: $model.autoLaunch)
-                .toggleStyle(.checkbox)
-                .controlSize(.small)
-                .foregroundStyle(.secondary)
-                .help("Open VNP when you log in")
-            Spacer()
-            Button("Quit") { NSApp.terminate(nil) }
-        }
-    }
-}
-
-private struct ServerRow: View {
-    let server: Server
-    let isSelected: Bool
-    @Binding var autoConnect: Bool
-    let select: () -> Void
-    let connect: () -> Void
-    let remove: () -> Void
-
-    var body: some View {
-        HStack {
-            Button(action: select) {
-                HStack(spacing: 8) {
-                    Circle().fill(server.isOn ? Color.green : .secondary.opacity(0.35)).frame(width: 8, height: 8)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(server.name)
-                        Text(server.endpoint).font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            Menu {
-                if !server.isOn { Button("Connect", action: connect) }
-                Toggle("Auto-connect", isOn: $autoConnect)
-                Divider()
-                Button("Delete…", role: .destructive, action: remove)
             } label: {
-                Image(systemName: "ellipsis")
+                Image(systemName: "plus")
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel("Actions for \(server.name)")
+            .help("Add a server")
+            .accessibilityLabel("Add a server")
+            Spacer()
+            IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch", help: "Open VNP when you log in")
+            IconToggle(isOn: $model.autoUpdate, icon: "arrow.triangle.2.circlepath", name: "Auto-update",
+                       help: "Install new versions of VNP by itself")
+            Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Quit VNP. The VPN stays as it is.")
+                .accessibilityLabel("Quit VNP")
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(isSelected ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .font(.system(size: 13, weight: .medium))
     }
 }
 
-private struct TrafficRow: View {
-    let traffic: TunnelStatistics
+/// Short sizes for the subtitle: "48 MB", "6.1 MB", "820 KB".
+private func format(_ bytes: UInt64) -> String {
+    let value = Double(bytes)
+    let units = ["B", "KB", "MB", "GB", "TB"]
+    var size = value, unit = 0
+    while size >= 1000, unit < units.count - 1 { size /= 1000; unit += 1 }
+    let number = size < 10 && unit > 0 ? String(format: "%.1f", size) : String(Int(size.rounded()))
+    return "\(number) \(units[unit])"
+}
+
+/// A small icon that is tinted when on. The tooltip says what it does and whether it is on.
+private struct IconToggle: View {
+    @Binding var isOn: Bool
+    let icon: String
+    let name: String
+    let help: String
 
     var body: some View {
-        HStack(spacing: 16) {
-            Label(format(traffic.received), systemImage: "arrow.down").accessibilityLabel("Received \(format(traffic.received))")
-            Label(format(traffic.sent), systemImage: "arrow.up").accessibilityLabel("Sent \(format(traffic.sent))")
+        Button { isOn.toggle() } label: { Image(systemName: icon) }
+            .buttonStyle(.borderless)
+            .foregroundStyle(isOn ? Color.accentColor : .secondary.opacity(0.6))
+            .help("\(name): \(isOn ? "on" : "off"). \(help).")
+            .accessibilityLabel(name)
+            .accessibilityValue(isOn ? "On" : "Off")
+    }
+}
+
+/// More actions for one server: for now, only Delete.
+private struct ServerMenu: View {
+    @ObservedObject var model: AppModel
+    let server: Server
+
+    var body: some View {
+        Menu {
+            Button("Delete…", role: .destructive) { model.remove(server) }
+        } label: {
+            Image(systemName: "ellipsis")
         }
-        .font(.callout.monospacedDigit())
-        .foregroundStyle(.secondary)
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(server.endpoint)
+        .accessibilityLabel("Actions for \(server.name)")
+    }
+}
+
+/// One server in the list. Its switch, or a click anywhere on the row, turns it on or off.
+private struct ServerRow: View {
+    @ObservedObject var model: AppModel
+    let server: Server
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button { toggle() } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(server.name)
+                    Text(server.endpoint).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            ServerMenu(model: model, server: server)
+            Toggle(server.name, isOn: Binding(get: { server.isOn }, set: { _ in toggle() }))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(.green)
+                .labelsHidden()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(server.isOn ? Color.green.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .disabled(model.isBusy)
     }
 
-    private func format(_ bytes: UInt64) -> String {
-        Int64(clamping: bytes).formatted(.byteCount(style: .file).locale(Locale(identifier: "en_US")))
+    private func toggle() {
+        if server.isOn { model.toggle() } else { model.connect(server.name) }
     }
 }
 

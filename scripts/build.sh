@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds VNP with Xcode. Needs Go, XcodeGen and Config/Local.xcconfig with your developer team.
-# Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release
+# Usage: build.sh [--install] [--unsigned] | build.sh --test | build.sh --release [BUILD_SETTING=VALUE ...]
 # --release signs with Developer ID, has Apple notarize the app and writes build/VNP.zip for any Mac.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -30,7 +30,7 @@ if [[ ${1:-} == --release ]]; then
 	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
-		-allowProvisioningUpdates -allowProvisioningDeviceRegistration
+		-allowProvisioningUpdates -allowProvisioningDeviceRegistration "${@:2}"
 	xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Config/Export/ExportOptions.plist \
 		-exportPath build/release.noindex/upload -allowProvisioningUpdates
 	echo "Uploaded. Waiting for Apple's check…"

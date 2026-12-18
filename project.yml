@@ -7,8 +7,8 @@ settings:
   base:
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "4"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
     KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(VNP_BUNDLE_ID)
@@ -36,6 +36,7 @@ targets:
         LSUIElement: true
         VNPService: $(APP_GROUP).network
         VNPTeam: $(DEVELOPMENT_TEAM)
+        VNPUpdateRepository: $(VNP_UPDATE_REPOSITORY)
         CFBundleDocumentTypes:
           - { CFBundleTypeName: WireGuard config, CFBundleTypeRole: Viewer, LSHandlerRank: Alternate, CFBundleTypeExtensions: [conf] }
     entitlements:

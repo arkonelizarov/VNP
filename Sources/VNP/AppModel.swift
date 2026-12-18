@@ -21,6 +21,10 @@ final class AppModel: ObservableObject {
     @Published var selectedName: String? {
         didSet { UserDefaults.standard.set(selectedName, forKey: "selected") }
     }
+    /// Install new versions by itself.
+    @Published var autoUpdate: Bool {
+        didSet { UserDefaults.standard.set(autoUpdate, forKey: "autoUpdate") }
+    }
     /// Open VNP at login.
     @Published var autoLaunch: Bool {
         didSet {
@@ -34,6 +38,7 @@ final class AppModel: ObservableObject {
     private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".network"
     private let client: ConfigClient
     private let installer = ExtensionInstaller()
+    private let updater: Updater
     @Published private(set) var extensionState = ExtensionInstaller.State.starting
 
     var selected: Server? { servers.first { $0.name == selectedName } ?? servers.first }
@@ -44,8 +49,10 @@ final class AppModel: ObservableObject {
     init() {
         selectedName = UserDefaults.standard.string(forKey: "selected")
         autoLaunch = UserDefaults.standard.object(forKey: "autoLaunch") as? Bool ?? true
+        autoUpdate = UserDefaults.standard.object(forKey: "autoUpdate") as? Bool ?? true
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         client = ConfigClient(service: info("VNPService"), extensionID: extensionID, team: info("VNPTeam"))
+        updater = Updater(repository: info("VNPUpdateRepository"), team: info("VNPTeam"))
         updateLoginItem()
         installer.onChange = { [weak self] state in
             guard let self else { return }
@@ -53,6 +60,8 @@ final class AppModel: ObservableObject {
             if state == .ready { Task { await self.start() } }
         }
         installer.activate(extensionID)
+        // Never in the middle of connecting or disconnecting.
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, canRestart: { [weak self] in self?.isBusy == false })
         Task { [weak self] in
             await self?.reload()
             for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) {
@@ -126,13 +135,6 @@ final class AppModel: ObservableObject {
             // macOS runs one VPN at a time and stops the other one itself.
             for other in tunnels where other.name != name { try await other.pauseAutoConnect() }
             try await tunnel.connect()
-        }
-    }
-
-    func setAutoConnect(_ isOn: Bool, for name: String) {
-        run(name) { [tunnels] tunnel in
-            for other in tunnels where isOn && other.name != name && other.isAutoConnect { try await other.setAutoConnect(false) }
-            try await tunnel.setAutoConnect(isOn)
         }
     }
 

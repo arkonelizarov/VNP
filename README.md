@@ -10,7 +10,7 @@ Give it your config file, and it keeps you connected.
 
 ### [Download for Mac](https://github.com/arkonelizarov/vnp/releases/latest/download/VNP.zip)
 
-<img src="docs/screenshot.png" width="420" alt="The VNP window: connected to a server, with traffic, a list of two servers and the Auto-launch checkbox">
+<img src="docs/screenshot.png" width="420" alt="The VNP window: connected to one of two servers, each with its own switch">
 
 </div>
 
@@ -18,7 +18,8 @@ Give it your config file, and it keeps you connected.
 
 - **Import.** Add your `.conf` file.
 - **Auto-launch.** VNP opens when you log in.
-- **Auto-connect.** Your VPN turns on by itself and comes back after a drop.
+- **Auto-connect.** A server you turn on stays on, after drops, sleep and restarts.
+- **Auto-update.** New versions install by themselves.
 
 That's all. One small window in the menu bar, and no other settings.
 
@@ -26,7 +27,7 @@ That's all. One small window in the menu bar, and no other settings.
 
 1. [Download VNP](https://github.com/arkonelizarov/vnp/releases/latest/download/VNP.zip), move it to Applications and open it.
 2. When macOS asks, allow VNP in **System Settings → General → Login Items & Extensions → Network Extensions**.
-3. Click **Add**, choose your `.conf` file and allow the VPN.
+3. Click **+**, choose your `.conf` file and allow the VPN.
 
 You only do this once. VNP needs a Mac with Apple silicon and macOS 14 or later.
 
