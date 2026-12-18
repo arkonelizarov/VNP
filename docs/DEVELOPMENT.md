@@ -43,5 +43,3 @@ tag such as `v0.5.0` and attach the `VNP.zip` from `scripts/build.sh --release`.
 ## Third-party work
 
 - `Vendor/WireGuard`: [wireguard-apple](https://github.com/WireGuard/wireguard-apple), MIT
-- The logo uses letter outlines from [Merchant](https://www.behance.net/rajputrajesh) by Rajesh Rajput, free for
-  personal and commercial use

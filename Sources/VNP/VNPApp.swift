@@ -18,7 +18,15 @@ private struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        Image(nsImage: Logo.menuBarImage(connected: model.active?.status == .connected))
+        Image(nsImage: Logo.menuBarImage(state))
+    }
+
+    private var state: Logo.State {
+        switch model.active?.status {
+        case .connected: .on
+        case .connecting, .reasserting: .connecting
+        default: .off
+        }
     }
 }
 
