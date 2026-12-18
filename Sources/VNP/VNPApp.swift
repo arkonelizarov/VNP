@@ -16,16 +16,28 @@ struct VNPApp: App {
 
 private struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
+    @StateObject private var motion = LogoMotion()
 
     var body: some View {
-        Image(nsImage: Logo.menuBarImage(state))
+        Image(nsImage: Logo.menuBarImage(motion.position))
+            .accessibilityLabel(description)
+            .onAppear { motion.move(to: target) }
+            .onChange(of: target) { motion.move(to: $1) }
     }
 
-    private var state: Logo.State {
+    private var target: CGFloat {
         switch model.active?.status {
-        case .connected: .on
-        case .connecting, .reasserting: .connecting
-        default: .off
+        case .connected: Logo.on
+        case .connecting, .reasserting: Logo.connecting
+        default: Logo.off
+        }
+    }
+
+    private var description: String {
+        switch target {
+        case Logo.on: "VNP: connected"
+        case Logo.connecting: "VNP: connecting"
+        default: "VNP: disconnected"
         }
     }
 }
