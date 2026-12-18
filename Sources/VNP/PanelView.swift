@@ -1,8 +1,12 @@
 import SwiftUI
 import VNPCore
 
+enum FooterIcon { case launch, update, quit }
+
 struct PanelView: View {
     @ObservedObject var model: AppModel
+    /// The footer icon under the pointer.
+    @State var hovered: FooterIcon?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -99,17 +103,50 @@ struct PanelView: View {
             .fixedSize()
             .help("Add a server")
             .accessibilityLabel("Add a server")
-            Text(version).font(.caption).foregroundStyle(.tertiary)
             Spacer()
+                .overlay(alignment: .trailing) { tip }
             IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
+                .onHover { hover(.launch, $0) }
             IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
+                .accessibilityHint("Version \(version)")
+                .onHover { hover(.update, $0) }
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help("Quit")
+                .onHover { hover(.quit, $0) }
                 .accessibilityLabel("Quit VNP")
         }
         .font(.system(size: 13, weight: .medium))
+        .onDisappear { hovered = nil }
+    }
+
+    /// Shown at once, unlike the system tooltip, which waits. It uses the free space next to the icons, so it covers nothing.
+    @ViewBuilder private var tip: some View {
+        if let tipText {
+            Text(tipText)
+                .font(.caption)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.12)))
+                .shadow(color: .black.opacity(0.18), radius: 4, y: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private var tipText: String? {
+        switch hovered {
+        case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
+        case .update: "Auto-update \(model.autoUpdate ? "on" : "off") · \(version)"
+        case .quit: "Quit"
+        case nil: nil
+        }
+    }
+
+    private func hover(_ icon: FooterIcon, _ inside: Bool) {
+        if inside { hovered = icon } else if hovered == icon { hovered = nil }
     }
 }
 
@@ -123,7 +160,7 @@ private func format(_ bytes: UInt64) -> String {
     return "\(number) \(units[unit])"
 }
 
-/// A small icon that is tinted when on. Its tooltip is short: "Auto-update on".
+/// A small icon that is tinted when on.
 private struct IconToggle: View {
     @Binding var isOn: Bool
     let icon: String
@@ -133,7 +170,6 @@ private struct IconToggle: View {
         Button { isOn.toggle() } label: { Image(systemName: icon) }
             .buttonStyle(.borderless)
             .foregroundStyle(isOn ? Color.accentColor : .secondary.opacity(0.6))
-            .help("\(name) \(isOn ? "on" : "off")")
             .accessibilityLabel(name)
             .accessibilityValue(isOn ? "On" : "Off")
     }
