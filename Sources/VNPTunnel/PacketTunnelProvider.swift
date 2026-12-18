@@ -3,8 +3,9 @@ import os
 import VNPCore
 
 /// Started by macOS for each connection. macOS owns the interface, routes and DNS, and removes
-/// them when the tunnel ends for any reason.
-final class PacketTunnelProvider: NEPacketTunnelProvider {
+/// them when the tunnel ends for any reason. Safe to share between threads: what changes is used
+/// on `queue` only.
+final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
     private let log = Logger(subsystem: "VNP", category: "tunnel")
     private lazy var adapter = WireGuardAdapter(with: self) { [log] level, message in
         // Messages may name the server, so they stay private in the system log.

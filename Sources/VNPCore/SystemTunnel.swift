@@ -99,11 +99,19 @@ public final class SystemTunnel {
         try await manager.removeFromPreferences()
     }
 
-    /// Servers added before VNP 0.5 get the protection too, once their address is known. It works
-    /// from the next connection on.
-    public func protect(client: some ConfigKeeping) async throws {
-        guard let id = configID, try await client.routesAllTraffic(id: id) != settings?.includeAllNetworks else { return }
-        do { try await prepare(client: client) } catch let error as TunnelError where error == .serverNotFound {}
+    /// What `protect` found or did. `.later` means the protection works from the next connection on.
+    public enum Protection: Sendable { case asItShouldBe, later, failed }
+
+    /// Servers added before VNP 0.5 get the protection too, once their address is known.
+    public func protect(client: some ConfigKeeping) async -> Protection {
+        let isClosed = settings?.includeAllNetworks ?? false
+        guard let id = configID else { return .asItShouldBe }
+        // Nothing to worry about if the extension does not answer but the protection is already on.
+        guard let isFull = try? await client.routesAllTraffic(id: id) else { return isClosed ? .asItShouldBe : .failed }
+        guard isFull != isClosed else { return .asItShouldBe }
+        do { try await prepare(client: client) } catch { return .failed }
+        guard settings?.includeAllNetworks == isFull else { return .failed }
+        return isFull ? .later : .asItShouldBe
     }
 
     /// VNP 0.2 kept the config in the user's keychain, which the system extension cannot read.

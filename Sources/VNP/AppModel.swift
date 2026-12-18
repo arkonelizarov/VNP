@@ -50,11 +50,16 @@ final class AppModel: ObservableObject {
     var autoLaunch: Bool {
         get { opensAtLogin }
         set {
+            if notice?.server == nil { notice = nil }
             do {
-                if try !loginItem.set(newValue) { SMAppService.openSystemSettingsLoginItems() }
-            } catch { notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)") }
+                if try !loginItem.set(newValue) { notice = Notice(text: "Allow VNP in System Settings → General → Login Items.") }
+            } catch { notice = Self.autoLaunchFailed(error) }
             opensAtLogin = loginItem.isOn
         }
+    }
+    private static func autoLaunchFailed(_ error: Error) -> Notice {
+        NSLog("VNP auto-launch failed: %@", error.localizedDescription)
+        return Notice(text: "Could not change Auto-launch.")
     }
     @Published private var opensAtLogin = false
     private let loginItem = LoginItem(service: SMAppService.mainApp)
@@ -75,8 +80,10 @@ final class AppModel: ObservableObject {
     var current: Server? { active ?? selected }
     var isBusy: Bool { servers.contains { [.connecting, .disconnecting, .reasserting].contains($0.status) } }
 
-    /// Connecting, adding a server, or showing the panel or a dialog: no moment to restart for an update.
-    private var isInUse: Bool { isBusy || pending != nil || adding > 0 || NSApp.keyWindow != nil || NSApp.modalWindow != nil }
+    /// Connecting, adding a server, or someone at the window or a dialog: no moment to restart for an update.
+    private var isInUse: Bool { isBusy || pending != nil || adding > 0 || isWindowInUse() }
+    /// Until the window is known, it counts as in use.
+    var isWindowInUse: () -> Bool = { true }
     private var adding = 0
 
     init() {
@@ -85,7 +92,7 @@ final class AppModel: ObservableObject {
         func info(_ key: String) -> String { Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "" }
         client = ConfigClient(service: info("VNPService"), extensionID: extensionID, team: info("VNPTeam"))
         updater = Updater(repository: info("VNPUpdateRepository"), team: info("VNPTeam"))
-        do { try loginItem.start() } catch { notice = Notice(text: "Auto-launch failed: \(error.localizedDescription)") }
+        do { try loginItem.start() } catch { notice = Self.autoLaunchFailed(error) }
         opensAtLogin = loginItem.isOn
         installer.onChange = { [weak self] state in
             guard let self else { return }
@@ -94,7 +101,7 @@ final class AppModel: ObservableObject {
         }
         installer.activate(extensionID)
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, canRestart: { [weak self] in self?.isInUse == false })
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, mayRestart: { [weak self] in self?.isInUse == false })
         Task { [weak self] in
             await self?.reload()
             for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) {
@@ -130,16 +137,28 @@ final class AppModel: ObservableObject {
         for tunnel in tunnels {
             do {
                 try await tunnel.migrate(extensionID: extensionID, client: client)
-                try await tunnel.protect(client: client)
+                await protect(tunnel)
             } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
         }
         publish()
-        // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
-        if active == nil, pending == nil, let tunnel = tunnels.first(where: \.isAutoConnect) { connect(tunnel.name) }
+        // macOS keeps the tunnel up by itself, but not always after an update: for a moment it does not
+        // know the new extension yet, refuses to connect and does not try again. Its status may also
+        // be out of date then, so a server that seems to be on is looked at again.
+        await Retry.run { [weak self] in self?.serverToTurnOn != nil } action: { [weak self] in
+            if let self, let name = self.serverToTurnOn { self.connect(name) }
+        }
+    }
+
+    /// A server that should be on, while none is and nobody is changing that.
+    private var serverToTurnOn: String? {
+        guard pending == nil, tunnels.allSatisfy({ [.disconnected, .invalid].contains($0.status) }) else { return nil }
+        return tunnels.first(where: \.isAutoConnect)?.name
     }
 
     private func reload() async {
         do { tunnels = try await SystemTunnel.loadAll() } catch { notice = Notice(text: error.localizedDescription) }
+        // A server that was already on when VNP opened has not just connected.
+        for tunnel in tunnels where lastStatus[tunnel.name] == nil { lastStatus[tunnel.name] = tunnel.status }
         publish()
         updateStatisticsLoop()
     }
@@ -156,17 +175,32 @@ final class AppModel: ObservableObject {
         updateStatisticsLoop()
         for tunnel in tunnels {
             let old = lastStatus.updateValue(tunnel.status, forKey: tunnel.name)
-            if tunnel.status == .connected, old != .connected {
+            // Coming back from a short drop is still the same connection.
+            if tunnel.status == .connected, old != .connected, old != .reasserting {
                 if notice?.server == tunnel.name, notice?.text != Self.withoutScripts { notice = nil }
                 try? await tunnel.finishMigration()
                 // Its address may have been out of reach when VNP opened.
-                try? await tunnel.protect(client: client)
+                await protect(tunnel)
             }
             if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
                 notice = Notice(server: tunnel.name, text: reason)
             }
         }
     }
+
+    /// Says so when a server that is on does not have its protection.
+    private func protect(_ tunnel: SystemTunnel) async {
+        let result = await tunnel.protect(client: client)
+        let isOn = tunnel.status == .connected || tunnel.status == .reasserting
+        switch result {
+        case .later where isOn: notice = Notice(server: tunnel.name, text: "Turn off and on to protect all traffic")
+        case .failed where isOn: notice = Notice(server: tunnel.name, text: Self.unchecked)
+        case .asItShouldBe where notice == Notice(server: tunnel.name, text: Self.unchecked): notice = nil
+        default: break
+        }
+    }
+
+    private static let unchecked = "Could not check its protection"
 
     // MARK: - Connection
 
