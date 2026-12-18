@@ -61,6 +61,10 @@ final class AppModel: ObservableObject {
     var current: Server? { active ?? selected }
     var isBusy: Bool { servers.contains { [.connecting, .disconnecting, .reasserting].contains($0.status) } }
 
+    /// Connecting, adding a server, or showing the panel or a dialog: no moment to restart for an update.
+    private var isInUse: Bool { isBusy || adding > 0 || NSApp.keyWindow != nil || NSApp.modalWindow != nil }
+    private var adding = 0
+
     init() {
         selectedName = UserDefaults.standard.string(forKey: "selected")
         autoLaunch = UserDefaults.standard.object(forKey: "autoLaunch") as? Bool ?? true
@@ -76,7 +80,7 @@ final class AppModel: ObservableObject {
         }
         installer.activate(extensionID)
         updater.onNote = { [weak self] in self?.updateNote = $0 }
-        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, canRestart: { [weak self] in self?.isBusy == false })
+        updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, canRestart: { [weak self] in self?.isInUse == false })
         Task { [weak self] in
             await self?.reload()
             for await _ in NotificationCenter.default.notifications(named: .NEVPNStatusDidChange).map({ _ in () }) {
@@ -136,7 +140,7 @@ final class AppModel: ObservableObject {
         for tunnel in tunnels {
             let old = lastStatus.updateValue(tunnel.status, forKey: tunnel.name)
             if tunnel.status == .connected, old != .connected {
-                if notice?.server == tunnel.name { notice = nil }
+                if notice?.server == tunnel.name, notice?.text != Self.withoutScripts { notice = nil }
                 try? await tunnel.finishMigration()
             }
             if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
@@ -149,6 +153,7 @@ final class AppModel: ObservableObject {
 
     func toggle() {
         if let active {
+            notice = nil
             run(active.name) { try await $0.disconnect() }
         } else if let selected {
             connect(selected.name)
@@ -157,6 +162,8 @@ final class AppModel: ObservableObject {
 
     func connect(_ name: String) {
         selectedName = name
+        // Not at launch, when nobody has seen the notice yet.
+        if isPanelOpen { notice = nil }
         run(name) { [tunnels] tunnel in
             // macOS runs one VPN at a time and stops the other one itself.
             for other in tunnels where other.name != name { try await other.pauseAutoConnect() }
@@ -166,7 +173,6 @@ final class AppModel: ObservableObject {
 
     private func run(_ name: String, _ action: @escaping @MainActor (SystemTunnel) async throws -> Void) {
         guard let tunnel = tunnels.first(where: { $0.name == name }) else { return }
-        notice = nil
         Task {
             do { try await action(tunnel) } catch { notice = Notice(server: name, text: error.localizedDescription) }
             publish()
@@ -202,6 +208,7 @@ final class AppModel: ObservableObject {
     }
 
     func importFiles(_ urls: [URL]) {
+        notice = nil
         Task {
             for url in urls {
                 do { try await add(String(contentsOf: url, encoding: .utf8), name: url.deletingPathExtension().lastPathComponent) }
@@ -211,6 +218,7 @@ final class AppModel: ObservableObject {
     }
 
     func importClipboard() {
+        notice = nil
         guard let text = NSPasteboard.general.string(forType: .string) else {
             notice = Notice(text: "The clipboard has no text.")
             return
@@ -225,6 +233,8 @@ final class AppModel: ObservableObject {
             } catch { notice = Notice(text: error.localizedDescription) }
         }
     }
+
+    private static let withoutScripts = "Added without its scripts"
 
     private func askName() -> String? {
         let field = NSTextField(string: "WireGuard")
@@ -242,7 +252,8 @@ final class AppModel: ObservableObject {
 
     private func add(_ text: String, name: String) async throws {
         guard extensionState == .ready else { throw TunnelError("Allow VNP in System Settings first.") }
-        notice = nil
+        adding += 1
+        defer { adding -= 1 }
         let config = try TunnelConfig(parsing: text)
         tunnels = try await SystemTunnel.loadAll()
         let base = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "WireGuard" : name
@@ -257,7 +268,7 @@ final class AppModel: ObservableObject {
         await reload()
         selectedName = unique
         if config.hadScripts {
-            notice = Notice(server: unique, text: "Added without its scripts")
+            notice = Notice(server: unique, text: Self.withoutScripts)
         }
     }
 
@@ -277,6 +288,8 @@ final class AppModel: ObservableObject {
             do { try await tunnels.first { $0.name == server.name }?.remove(client: client) }
             catch { notice = Notice(server: server.name, text: error.localizedDescription) }
             await reload()
+            // The row may be gone although its config could not be deleted: say so in the header.
+            if notice?.server == server.name, !servers.contains(where: { $0.name == server.name }) { notice?.server = nil }
         }
     }
 }

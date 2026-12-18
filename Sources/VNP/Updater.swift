@@ -46,11 +46,13 @@ final class Updater {
             let release = try await latestRelease()
             if current < release.version {
                 onNote("Updating to \(release.version)…")
-                let app = try await download(release)
+                let folder = FileManager.default.temporaryDirectory.appending(path: "VNP-update-" + UUID().uuidString)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let app = try await download(release, to: folder)
                 try verify(app, version: release.version)
-                // Never in the middle of connecting, and not if auto-update was turned off meanwhile.
+                // Never while VNP is in use, and not if auto-update was turned off meanwhile.
                 while isEnabled(), !canRestart() { try await Task.sleep(for: .seconds(1)) }
-                if isEnabled() { try install(app) } else { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+                if isEnabled() { try install(app) }
                 onNote(nil)
                 return
             }
@@ -85,10 +87,9 @@ final class Updater {
         return Release(version: version, zip: zip)
     }
 
-    private func download(_ release: Release) async throws -> URL {
+    private func download(_ release: Release, to folder: URL) async throws -> URL {
         let (file, response) = try await URLSession.shared.download(from: release.zip)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("The download failed.") }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "VNP-update-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let unzip = Process()
         unzip.executableURL = URL(filePath: "/usr/bin/ditto")
@@ -129,6 +130,7 @@ final class Updater {
     private func install(_ app: URL) throws {
         let installed = Bundle.main.bundleURL
         _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
+        // Quitting skips the usual cleanup.
         try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")

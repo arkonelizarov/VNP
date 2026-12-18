@@ -34,10 +34,10 @@ struct PanelView: View {
     /// needs attention and is not about one server takes the status's place.
     private var header: some View {
         Group {
-            if !model.servers.isEmpty, model.extensionState == .needsApproval {
-                approval
-            } else if let problem {
+            if let problem {
                 NoticeLine(text: problem).font(.callout.weight(.semibold))
+            } else if !model.servers.isEmpty, model.extensionState == .needsApproval {
+                approval
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     Text(title).font(.headline)
@@ -56,8 +56,9 @@ struct PanelView: View {
     }
 
     private var problem: String? {
+        if let notice = model.notice, notice.server == nil { return notice.text }
         if case .failed(let reason) = model.extensionState { return reason }
-        return model.notice?.server == nil ? model.notice?.text : nil
+        return nil
     }
 
     private var approval: some View {
