@@ -40,6 +40,9 @@ To remove VNP, right-click each server in VNP and delete it, then move VNP to th
 **Do I need a VPN already?**
 Yes. You need a `.conf` file from your VPN provider, your company or your own server. VNP is the app, not the server.
 
+**What happens if the VPN drops?**
+VNP reconnects by itself. If your server carries all your internet traffic, macOS also keeps it from going around the VPN while the server is on; your home network, such as a printer, still works. A little traffic can slip past for a second or two while VNP reconnects, and for a few seconds when it updates itself. Turn the server off to use the internet without the VPN.
+
 **What does it cost?**
 Nothing. There is no trial, no subscription and no account.
 

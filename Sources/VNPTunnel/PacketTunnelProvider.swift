@@ -14,8 +14,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let queue = DispatchQueue(label: "VNP.start")
     private var isStopped = false
 
-    override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
+    override func startTunnel(options: [String: NSObject]?, completionHandler reply: @escaping (Error?) -> Void) {
         adapter.claimInterface()
+        // A failed start gives its interface back at once: macOS may reuse it for the next try.
+        let completionHandler: (Error?) -> Void = { [adapter] error in
+            if error == nil { reply(nil) } else { adapter.stop { _ in reply(error) } }
+        }
         do {
             guard let id = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["id"] as? String else {
                 throw TunnelError("The VPN profile has no config.")

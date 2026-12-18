@@ -42,11 +42,15 @@ public final class SystemTunnel {
         return tunnel
     }
 
-    /// Looks up a protected server while that is still possible: before another server is turned
-    /// off for it, and before macOS closes everything but the VPN.
+    /// Protects a server that carries all traffic, and looks it up while that is still possible:
+    /// before another server is turned off for it, and before macOS closes everything but the VPN.
     public func prepare(client: some ConfigKeeping) async throws {
-        guard let id = configID, settings?.includeAllNetworks == true else { return }
-        guard try await client.lookUp(id: id) else { throw TunnelError.serverNotFound }
+        guard let id = configID else { return }
+        let isFull = try await client.routesAllTraffic(id: id)
+        if isFull { guard try await client.lookUp(id: id) else { throw TunnelError.serverNotFound } }
+        guard let settings, settings.includeAllNetworks != isFull else { return }
+        settings.closeBypass(isFull)
+        try await save(onDemand: manager.isOnDemandEnabled)
     }
 
     /// A server that is on stays on: macOS reconnects it after drops, sleep and restarts.
@@ -62,12 +66,15 @@ public final class SystemTunnel {
     }
 
     /// Turns this server on in place of the others. macOS would keep a server that carries only
-    /// some addresses on next to the new one, so each is turned off first.
+    /// some addresses on next to the new one, so each is turned off first. Cancelling leaves
+    /// the new server off, and during the lookup also the others as they were.
     public func connect(insteadOf others: [SystemTunnel], client: some ConfigKeeping) async throws {
         try await prepare(client: client)
+        try Task.checkCancellation()
         for other in others where other.isAutoConnect || other.manager.isOnDemandEnabled || !other.isOff { try await other.disconnect() }
         let end = ContinuousClock.now + .seconds(10)
         while !others.allSatisfy(\.isOff), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(50)) }
+        try Task.checkCancellation()
         try await connect()
     }
 
@@ -95,12 +102,8 @@ public final class SystemTunnel {
     /// Servers added before VNP 0.5 get the protection too, once their address is known. It works
     /// from the next connection on.
     public func protect(client: some ConfigKeeping) async throws {
-        guard let id = configID, let settings else { return }
-        let isFull = try await client.routesAllTraffic(id: id)
-        guard settings.includeAllNetworks != isFull else { return }
-        if isFull { guard try await client.lookUp(id: id) else { return } }
-        settings.closeBypass(isFull)
-        try await save(onDemand: manager.isOnDemandEnabled)
+        guard let id = configID, try await client.routesAllTraffic(id: id) != settings?.includeAllNetworks else { return }
+        do { try await prepare(client: client) } catch let error as TunnelError where error == .serverNotFound {}
     }
 
     /// VNP 0.2 kept the config in the user's keychain, which the system extension cannot read.
@@ -145,7 +148,9 @@ private extension ConfigKeeping {
         let hosts = try await hosts(id: id)
         guard !hosts.isEmpty else { return true }
         let isKnown = try await remember([:], id: id)
-        return try await remember(ServerLookup.find(hosts, within: isKnown ? 2 : 5), id: id)
+        let found = await ServerLookup.find(hosts, within: isKnown ? 2 : 5)
+        try Task.checkCancellation()
+        return try await remember(found, id: id)
     }
 }
 

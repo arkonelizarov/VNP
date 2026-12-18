@@ -4,4 +4,4 @@ Changes: `TunnelConfiguration+WgQuickConfig.swift` and `String+ArrayConversion.s
 `Sources/Shared/Model`; `WireGuardKitGo/go.mod` uses a current wireguard-go. `WireGuardKitC.h` includes
 `sys/types.h`, which newer SDKs require.
 `WireGuardAdapter.swift` uses the interface macOS made for its own connection (`InterfaceClaims`), not the first one open
-in the process.
+in the process. `WireGuardKitGo/api-apple.go` guards its list of connections with a lock.

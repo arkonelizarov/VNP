@@ -28,8 +28,12 @@ public enum ServerLookup {
         }
     }
 
+    /// Finds nothing as soon as the task is cancelled.
     public static func find(_ hosts: [String], within seconds: Double) async -> [String: String] {
-        await withCheckedContinuation { continuation in find(hosts, within: seconds) { continuation.resume(returning: $0) } }
+        let (answers, continuation) = AsyncStream<[String: String]>.makeStream()
+        find(hosts, within: seconds) { continuation.yield($0); continuation.finish() }
+        for await found in answers { return found }
+        return [:]
     }
 
     /// IPv4 first, like WireGuard's own lookup.

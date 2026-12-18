@@ -261,12 +261,14 @@ private struct FakeClient: ConfigKeeping {
         var known = lost
         known.isKnown = true
         let manager = FakeManager()
-        try await tunnel(manager).prepare(client: lost)
+        try await tunnel(manager).prepare(client: FakeClient(isWorking: true, names: lost.names))
         try await tunnel(manager, keep: true).protect(client: lost)
         #expect(manager.saves == 0 && manager.protocolConfiguration?.includeAllNetworks == false)
-        try await tunnel(manager, keep: true).protect(client: known)
-        #expect(manager.protocolConfiguration?.includeAllNetworks == true)
+        // Found only later, when the user connects: protected from then on.
         try await tunnel(manager, keep: true).prepare(client: known)
+        #expect(manager.saves == 1 && manager.protocolConfiguration?.includeAllNetworks == true)
+        try await tunnel(manager, keep: true).prepare(client: known)
+        #expect(manager.saves == 1)
         await #expect(throws: TunnelError.serverNotFound) { try await tunnel(manager, keep: true).prepare(client: lost) }
     }
 
@@ -281,6 +283,17 @@ private struct FakeClient: ConfigKeeping {
         // Starting a profile macOS does not know fails, but by then the old server must be off.
         try? await tunnel(new, keep: true).connect(insteadOf: others, client: FakeClient(isWorking: true))
         #expect(!old.isOnDemandEnabled && old.saves == 1 && idle.saves == 0 && new.isOnDemandEnabled)
+    }
+
+    @Test func leavesEverythingAsItWasWhenTheUserChangesTheirMind() async throws {
+        let old = FakeManager(), new = FakeManager()
+        let others = [tunnel(old)], chosen = tunnel(new)
+        old.isOnDemandEnabled = true
+        let client = FakeClient(isWorking: true, isFull: true, names: ["nowhere.invalid"], isKnown: true)
+        let switching = Task { try await chosen.connect(insteadOf: others, client: client) }
+        switching.cancel()
+        await #expect(throws: CancellationError.self) { try await switching.value }
+        #expect(old.isOnDemandEnabled && old.saves == 0 && new.saves == 0 && !new.isOnDemandEnabled)
     }
 
     @Test func removesTheServerAfterItsConfig() async throws {
