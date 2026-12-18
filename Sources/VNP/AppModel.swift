@@ -21,10 +21,15 @@ final class AppModel: ObservableObject {
     @Published var selectedName: String? {
         didSet { UserDefaults.standard.set(selectedName, forKey: "selected") }
     }
-    /// Install new versions by itself.
+    /// Install new versions by itself. Turning it on checks at once.
     @Published var autoUpdate: Bool {
-        didSet { UserDefaults.standard.set(autoUpdate, forKey: "autoUpdate") }
+        didSet {
+            UserDefaults.standard.set(autoUpdate, forKey: "autoUpdate")
+            if autoUpdate, !oldValue { Task { await updater.check() } }
+        }
     }
+    /// What the updater is doing right now, if anything.
+    @Published private(set) var updateNote: String?
     /// Open VNP at login.
     @Published var autoLaunch: Bool {
         didSet {
@@ -60,7 +65,7 @@ final class AppModel: ObservableObject {
             if state == .ready { Task { await self.start() } }
         }
         installer.activate(extensionID)
-        // Never in the middle of connecting or disconnecting.
+        updater.onNote = { [weak self] in self?.updateNote = $0 }
         updater.start(isEnabled: { [weak self] in self?.autoUpdate ?? false }, canRestart: { [weak self] in self?.isBusy == false })
         Task { [weak self] in
             await self?.reload()

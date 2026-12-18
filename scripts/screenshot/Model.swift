@@ -23,6 +23,7 @@ struct Server: Identifiable, Equatable {
     @Published var message: String?
     @Published var autoLaunch = true
     @Published var autoUpdate = true
+    @Published var updateNote: String?
     var extensionState = ExtensionInstaller.State.ready
     var selected: Server? { servers.first }
     var active: Server? { servers.first(where: \.isOn) }

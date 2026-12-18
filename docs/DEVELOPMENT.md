@@ -35,9 +35,9 @@ VNP uses the VPN support built into macOS (Network Extension) and WireGuard's ow
 
 ## Updates
 
-Every six hours VNP asks GitHub for the latest release of `VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads
-`VNP.zip`, checks that the app is signed by the same team's Developer ID, notarized by Apple and has the promised
-version, then swaps itself in place and reopens. Anything else is ignored. To ship an update, publish a release with a
+Every six hours, and whenever auto-update is turned on, VNP asks GitHub for the latest release of
+`VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads `VNP.zip`, checks that the app is signed by the same team's
+Developer ID, notarized by Apple and has the promised version, then swaps itself in place and reopens. Anything else is ignored. To ship an update, publish a release with a
 tag such as `v0.5.0` and attach the `VNP.zip` from `scripts/build.sh --release`.
 
 ## Third-party work

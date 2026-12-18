@@ -11,52 +11,77 @@ final class Updater {
     private let bundleID = Bundle.main.bundleIdentifier ?? ""
     private let current = Version(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") ?? Version("0")!
     private var isRunning = false
+    private var clearing: Task<Void, Never>?
+    private var isEnabled: @MainActor () -> Bool = { false }
+    private var canRestart: @MainActor () -> Bool = { false }
+    /// What the updater is doing, in a few words, or nil when there is nothing to say.
+    var onNote: (String?) -> Void = { _ in }
 
     init(repository: String, team: String) {
         self.repository = repository
         self.team = team
     }
 
-    /// Checks now and then every six hours, while `isEnabled` says so.
+    /// Checks a minute after launch and then every six hours, while `isEnabled` says so.
     func start(isEnabled: @escaping @MainActor () -> Bool, canRestart: @escaping @MainActor () -> Bool) {
-        guard !repository.isEmpty, !team.isEmpty else { return }
+        self.isEnabled = isEnabled
+        self.canRestart = canRestart
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(60))
             while let self {
-                if isEnabled(), canRestart() { await self.update() }
+                await self.check()
                 try? await Task.sleep(for: .seconds(6 * 3600))
             }
         }
     }
 
-    private func update() async {
-        guard !isRunning else { return }
+    /// Looks for a newer release right now and installs it.
+    func check() async {
+        guard !repository.isEmpty, !team.isEmpty, isEnabled(), !isRunning else { return }
         isRunning = true
         defer { isRunning = false }
+        clearing?.cancel()
+        onNote("Checking…")
         do {
-            guard let release = try await latestRelease(), current < release.version else { return }
-            let app = try await download(release)
-            try verify(app, version: release.version)
-            try install(app)
+            let release = try await latestRelease()
+            if current < release.version {
+                onNote("Updating to \(release.version)…")
+                let app = try await download(release)
+                try verify(app, version: release.version)
+                // Never in the middle of connecting, and not if auto-update was turned off meanwhile.
+                while isEnabled(), !canRestart() { try await Task.sleep(for: .seconds(1)) }
+                if isEnabled() { try install(app) } else { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
+                onNote(nil)
+                return
+            }
+            onNote("Up to date · \(current)")
         } catch {
             // Tried again at the next check; nothing the user must do.
             NSLog("VNP update failed: %@", error.localizedDescription)
+            onNote("Could not update")
+        }
+        // The result stays for a moment; a new check does not have to wait for it.
+        clearing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.onNote(nil) }
         }
     }
 
     private struct Release { let version: Version; let zip: URL }
 
-    private func latestRelease() async throws -> Release? {
+    private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
+        // Otherwise an answer up to a minute old may come from the cache.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("GitHub did not answer.") }
         struct Asset: Decodable { let name: String; let browser_download_url: URL }
         struct Body: Decodable { let tag_name: String; let assets: [Asset] }
         let body = try JSONDecoder().decode(Body.self, from: data)
         guard let version = Version(body.tag_name),
               let zip = body.assets.first(where: { $0.name == "VNP.zip" })?.browser_download_url,
-              zip.scheme == "https" else { return nil }
+              zip.scheme == "https" else { throw TunnelError("The release has no VNP.zip.") }
         return Release(version: version, zip: zip)
     }
 

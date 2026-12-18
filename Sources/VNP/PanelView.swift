@@ -139,6 +139,7 @@ struct PanelView: View {
     private var tipText: String? {
         switch hovered {
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
+        case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
         case .update: "Auto-update \(model.autoUpdate ? "on" : "off") · \(version)"
         case .quit: "Quit"
         case nil: nil
