@@ -263,9 +263,9 @@ private struct FakeClient: ConfigKeeping {
     @Test func closesTheBypassOnceAndOnlyWhereItIsNeeded() async throws {
         let full = FakeManager(), partial = FakeManager()
         full.isOnDemandEnabled = true
-        for _ in 1...2 {
-            try await tunnel(full, keep: true).protect(client: FakeClient(isWorking: true, isFull: true))
-            try await tunnel(partial, keep: true).protect(client: FakeClient(isWorking: true))
+        for expected in [SystemTunnel.Protection.later, .asItShouldBe] {
+            #expect(await tunnel(full, keep: true).protect(client: FakeClient(isWorking: true, isFull: true)) == expected)
+            #expect(await tunnel(partial, keep: true).protect(client: FakeClient(isWorking: true)) == .asItShouldBe)
         }
         #expect(full.protocolConfiguration?.includeAllNetworks == true)
         #expect(full.protocolConfiguration?.excludeLocalNetworks == true)
@@ -276,8 +276,12 @@ private struct FakeClient: ConfigKeeping {
 
     @Test func changesNothingWhenTheExtensionDoesNotAnswer() async {
         let manager = FakeManager()
-        await #expect(throws: TunnelError.self) { try await tunnel(manager).protect(client: FakeClient(isWorking: false)) }
+        #expect(await tunnel(manager).protect(client: FakeClient(isWorking: false)) == .failed)
         #expect(manager.saves == 0)
+        // Protected earlier, so there is nothing to warn about.
+        _ = await tunnel(manager, keep: true).protect(client: FakeClient(isWorking: true, isFull: true))
+        #expect(await tunnel(manager, keep: true).protect(client: FakeClient(isWorking: false)) == .asItShouldBe)
+        #expect(manager.saves == 1)
     }
 
     @Test func looksUpOnlyProtectedServersBeforeConnecting() async throws {
@@ -286,7 +290,7 @@ private struct FakeClient: ConfigKeeping {
         known.isKnown = true
         let manager = FakeManager()
         try await tunnel(manager).prepare(client: FakeClient(isWorking: true, names: lost.names))
-        try await tunnel(manager, keep: true).protect(client: lost)
+        #expect(await tunnel(manager, keep: true).protect(client: lost) == .failed)
         #expect(manager.saves == 0 && manager.protocolConfiguration?.includeAllNetworks == false)
         // Found only later, when the user connects: protected from then on.
         try await tunnel(manager, keep: true).prepare(client: known)
@@ -394,6 +398,39 @@ private struct FakeClient: ConfigKeeping {
         #expect(try #require(Version("0.10.0")) > #require(Version("0.9.9")))
         #expect(try #require(Version("1.0")) == #require(Version("1.0.0")))
         #expect(Version("") == nil && Version("v1.x") == nil && Version("1.-2") == nil && Version("1..2") == nil)
+    }
+
+    private func release(tag: String = "v0.6.0", name: String = "VNP.zip", size: Int = 1_700_000, url: String = "https://example.com/VNP.zip") throws -> Release {
+        let body: [String: Any] = ["tag_name": tag, "assets": [["name": name, "size": size, "browser_download_url": url]]]
+        return try Release(json: JSONSerialization.data(withJSONObject: body))
+    }
+
+    @Test func readsOnlyASensibleRelease() throws {
+        let good = try release()
+        #expect(good.version == Version("0.6.0") && good.size == 1_700_000)
+        #expect(throws: TunnelError.self) { try release(tag: "latest") }
+        #expect(throws: TunnelError.self) { try release(name: "Other.zip") }
+        #expect(throws: TunnelError.self) { try release(url: "http://example.com/VNP.zip") }
+        for size in [0, -1, Release.maxSize + 1] { #expect(throws: TunnelError.self) { try release(size: size) } }
+        #expect(throws: (any Error).self) { try Release(json: Data("<html>".utf8)) }
+    }
+
+    @Test func stopsReadingAnAnswerThatIsTooLong() async throws {
+        func answer(_ count: Int) -> AsyncStream<UInt8> {
+            AsyncStream { stream in
+                for _ in 0..<count { stream.yield(7) }
+                stream.finish()
+            }
+        }
+        #expect(try await Data(answer(10), limit: 10).count == 10)
+        await #expect(throws: TunnelError.self) { try await Data(answer(11), limit: 10) }
+    }
+
+    @Test func updatesOnlyWhileNobodyUsesTheWindow() {
+        #expect(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false))
+        #expect(!Idle.mayRestart(isWindowOpen: true, untouched: 299, isAsking: false))
+        #expect(Idle.mayRestart(isWindowOpen: true, untouched: 300, isAsking: false))
+        #expect(!Idle.mayRestart(isWindowOpen: false, untouched: 9999, isAsking: true))
     }
 
     @Test func noticesAnAppReplacedAtTheSamePath() throws {

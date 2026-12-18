@@ -27,7 +27,6 @@ struct PanelView: View {
         .frame(width: 290)
         // Opaque, so the desktop does not show through (also in screenshots).
         .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .background(WindowObserver { model.isPanelOpen = $0 })
     }
 
     /// One line that never changes height: status on the left, traffic on the right. Something that
@@ -35,7 +34,11 @@ struct PanelView: View {
     private var header: some View {
         Group {
             if let problem {
-                NoticeLine(text: problem).font(.callout.weight(.semibold))
+                // A longer text takes two smaller lines, which fit in the space around the header.
+                ViewThatFits(in: .horizontal) {
+                    NoticeLine(text: problem).font(.callout.weight(.semibold))
+                    NoticeLine(text: problem, lines: 2).font(.caption).fixedSize(horizontal: false, vertical: true)
+                }
             } else if !model.servers.isEmpty, model.extensionState == .needsApproval {
                 approval
             } else {
@@ -243,14 +246,15 @@ private struct ServerRow: View {
     }
 }
 
-/// One line with a warning sign. The pointer shows the whole text when it does not fit.
+/// A text with a warning sign. The pointer shows the whole text when it does not fit.
 private struct NoticeLine: View {
     let text: String
+    var lines = 1
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
-            Text(text).lineLimit(1).truncationMode(.tail)
+            Text(text).lineLimit(lines).truncationMode(.tail)
         }
         .help(text)
     }
