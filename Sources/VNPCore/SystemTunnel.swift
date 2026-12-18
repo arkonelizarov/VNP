@@ -136,7 +136,9 @@ private extension ConfigKeeping {
     /// Says whether the server can be reached without another lookup, with a new or an earlier address.
     func lookUp(id: String) async throws -> Bool {
         let hosts = try await hosts(id: id)
-        return hosts.isEmpty ? true : try await remember(ServerLookup.find(hosts, within: 5), id: id)
+        guard !hosts.isEmpty else { return true }
+        let isKnown = try await remember([:], id: id)
+        return try await remember(ServerLookup.find(hosts, within: isKnown ? 2 : 5), id: id)
     }
 }
 

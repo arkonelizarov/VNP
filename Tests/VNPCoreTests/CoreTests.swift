@@ -133,6 +133,13 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(claims.claim(from: [third, old, new]) == third)
     }
 
+    @Test func isNotFooledByTheEnginesOwnCopy() {
+        let claims = InterfaceClaims(), copy = InterfaceClaims.Interface(descriptor: 7, name: "utun4")
+        #expect(claims.claim(from: [old]) == old)
+        #expect(claims.claim(from: [old, copy, new]) == new)
+        #expect(claims.claim(from: [old, copy, new]) == nil)
+    }
+
     @Test func recognizesAReusedInterface() {
         let claims = InterfaceClaims()
         #expect(claims.claim(from: [old]) == old)

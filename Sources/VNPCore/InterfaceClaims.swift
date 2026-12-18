@@ -14,21 +14,22 @@ public final class InterfaceClaims: @unchecked Sendable {
     private let lock = NSLock()
     /// False once the connection has ended: macOS closes its interface a little later, and may then
     /// give the same number and name to a new one.
-    private var inUse: [Interface: Bool] = [:]
+    /// Kept by name, because the engine opens every interface a second time for itself.
+    private var inUse: [String: Bool] = [:]
 
     public init() {}
 
     /// Picks the interface nobody has had yet, or else one whose connection has ended.
     public func claim(from open: [Interface]) -> Interface? {
         lock.withLock {
-            inUse = inUse.filter { open.contains($0.key) }
-            let mine = open.first { inUse[$0] == nil } ?? open.first { inUse[$0] == false }
-            if let mine { inUse[mine] = true }
+            inUse = inUse.filter { item in open.contains { $0.name == item.key } }
+            let mine = open.first { inUse[$0.name] == nil } ?? open.first { inUse[$0.name] == false }
+            if let mine { inUse[mine.name] = true }
             return mine
         }
     }
 
     public func release(_ interface: Interface) {
-        lock.withLock { if inUse[interface] != nil { inUse[interface] = false } }
+        lock.withLock { if inUse[interface.name] != nil { inUse[interface.name] = false } }
     }
 }
