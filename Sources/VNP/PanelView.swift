@@ -135,7 +135,8 @@ struct PanelView: View {
                 .accessibilityLabel("Quit VNP")
         }
         .font(.system(size: 13, weight: .medium))
-        .onDisappear { hovered = nil }
+        // The window closes without telling where the pointer went.
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in hovered = nil }
     }
 
     /// Shown at once, unlike the system tooltip, which waits. It uses the free space next to the icons, so it covers nothing.

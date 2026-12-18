@@ -2,85 +2,65 @@ import AppKit
 import SwiftUI
 import VNPCore
 
-/// VNP's own window under the menu bar icon: opens and closes it, and knows when it was last used.
-/// SwiftUI has no calls for that.
-@MainActor
-final class PanelWindow {
-    private weak var window: NSWindow?
-    private var observation: NSKeyValueObservation?
-    private var events: Any?
-    private var wasOpen = false
+/// The window under the menu bar icon. It takes the keyboard without making VNP the app in front.
+final class PanelWindow: NSPanel {
+    var onClose: () -> Void = {}
     private var lastUsed = ProcessInfo.processInfo.systemUptime
-    var onChange: (_ isOpen: Bool) -> Void = { _ in }
+    private var sizing: NSKeyValueObservation?
+    private var top = NSPoint.zero
 
-    var isOpen: Bool { window?.isVisible ?? false }
+    init(model: AppModel) {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        let shape = RoundedRectangle(cornerRadius: 12)
+        let controller = NSHostingController(rootView: PanelView(model: model).clipShape(shape)
+            .overlay(shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5)))
+        controller.sizingOptions = .preferredContentSize
+        contentViewController = controller
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        level = .statusBar
+        // Panels hide by default when another app comes to the front.
+        hidesOnDeactivate = false
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isReleasedWhenClosed = false
+        sizing = controller.observe(\.preferredContentSize) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.fit() }
+        }
+    }
 
     /// Nobody is using the window or answering a question, so a restart disturbs nobody.
     var mayRestart: Bool {
-        Idle.mayRestart(isWindowOpen: isOpen, untouched: ProcessInfo.processInfo.systemUptime - lastUsed, isAsking: NSApp.modalWindow != nil)
+        Idle.mayRestart(isWindowOpen: isVisible, untouched: ProcessInfo.processInfo.systemUptime - lastUsed, isAsking: NSApp.modalWindow != nil)
     }
 
-    /// A local monitor gets only what is sent to VNP itself, never what goes to other apps.
-    func start() {
-        events = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]) { [weak self] event in
-            MainActor.assumeIsolated { self?.handle(event) ?? false } ? nil : event
-        }
-    }
-
-    func open() { if !isOpen { clickIcon() } }
-
-    /// True when the event is dealt with: Escape closes the window, but not a dialog in front of it.
-    private func handle(_ event: NSEvent) -> Bool {
+    func open(below icon: NSRect, on screen: NSScreen) {
         lastUsed = ProcessInfo.processInfo.systemUptime
-        guard event.type == .keyDown, event.keyCode == 53, isOpen, event.window === window else { return false }
-        clickIcon()
-        return true
+        let area = screen.visibleFrame, width = size.width
+        top = NSPoint(x: min(max(icon.midX - width / 2, area.minX + 8), area.maxX - width - 8), y: min(icon.minY, area.maxY) - 6)
+        fit()
+        makeKeyAndOrderFront(nil)
     }
 
-    /// Clicking the icon is the only way to open or close the window so that the icon agrees.
-    private func clickIcon() {
-        func button(in view: NSView?) -> NSStatusBarButton? {
-            view as? NSStatusBarButton ?? view?.subviews.lazy.compactMap { button(in: $0) }.first
-        }
-        NSApp.windows.lazy.compactMap { button(in: $0.contentView) }.first?.performClick(nil)
+    private var size: NSSize { contentViewController?.view.fittingSize ?? .zero }
+
+    /// Servers come and go. The window grows downwards: its top stays where it is.
+    private func fit() {
+        let size = size
+        guard size.width > 0 else { return }
+        setFrame(NSRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height), display: true)
+        invalidateShadow()
     }
 
-    fileprivate func watch(_ window: NSWindow) {
-        self.window = window
-        observation = window.observe(\.isVisible, options: [.initial, .new]) { [weak self] _, _ in
-            // Not during the change itself: SwiftUI may be updating its views.
-            Task { @MainActor in self?.report() }
+    override var canBecomeKey: Bool { true }
+
+    /// Escape.
+    override func cancelOperation(_ sender: Any?) { onClose() }
+
+    override func sendEvent(_ event: NSEvent) {
+        if [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved].contains(event.type) {
+            lastUsed = ProcessInfo.processInfo.systemUptime
         }
-    }
-
-    private func report() {
-        guard isOpen != wasOpen else { return }
-        wasOpen = isOpen
-        lastUsed = ProcessInfo.processInfo.systemUptime
-        onChange(isOpen)
-    }
-}
-
-/// Put behind the content of the window, it tells which window that is.
-struct WindowFinder: NSViewRepresentable {
-    let panel: PanelWindow
-
-    func makeNSView(context: Context) -> NSView { Finder(panel) }
-    func updateNSView(_ view: NSView, context: Context) {}
-
-    private final class Finder: NSView {
-        private let panel: PanelWindow
-
-        init(_ panel: PanelWindow) {
-            self.panel = panel
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { panel.watch(window) }
-        }
+        super.sendEvent(event)
     }
 }

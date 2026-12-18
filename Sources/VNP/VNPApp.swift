@@ -1,66 +1,43 @@
+import Combine
 import SwiftUI
 
+/// The menu bar icon and the window under it. SwiftUI's own `MenuBarExtra` cannot be opened by the app itself.
 @main
-struct VNPApp: App {
-    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
-
-    var body: some Scene {
-        MenuBarExtra {
-            PanelView(model: delegate.model).background(WindowFinder(panel: delegate.panel))
-        } label: {
-            MenuBarLabel(model: delegate.model)
-        }
-        .menuBarExtraStyle(.window)
-    }
-}
-
-private struct MenuBarLabel: View {
-    @ObservedObject var model: AppModel
-    @StateObject private var motion = LogoMotion()
-
-    var body: some View {
-        Image(nsImage: Logo.menuBarImage(motion.position))
-            .accessibilityLabel(description)
-            .onAppear { motion.move(to: target) }
-            .onChange(of: target) { motion.move(to: $1) }
-    }
-
-    private var target: CGFloat {
-        switch model.active?.status {
-        case .connected: Logo.on
-        case .connecting, .reasserting: Logo.connecting
-        default: Logo.off
-        }
-    }
-
-    private var description: String {
-        switch target {
-        case Logo.on: "VNP: connected"
-        case Logo.connecting: "VNP: connecting"
-        default: "VNP: disconnected"
-        }
-    }
-}
-
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
-    let panel = PanelWindow()
+final class VNPApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private static let shared = VNPApp()
+    private let model = AppModel()
+    private let motion = LogoMotion()
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private lazy var panel = PanelWindow(model: model)
+    private var watching: Set<AnyCancellable> = []
+    private var lastClosed = ContinuousClock.now - .seconds(1)
     private var hasLaunched = false
+
+    static func main() {
+        NSApplication.shared.delegate = shared
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.run()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let isQuiet = startedQuietly
-        panel.onChange = { [model] in model.isPanelOpen = $0 }
-        panel.start()
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        item.button?.sendAction(on: .leftMouseDown)
+        motion.$position.sink { [item] in item.button?.image = Logo.menuBarImage($0) }.store(in: &watching)
+        model.$servers.sink { [weak self] in self?.updateIcon($0) }.store(in: &watching)
+        panel.delegate = self
+        panel.onClose = { [weak self] in self?.hide() }
         model.isWindowInUse = { [panel] in !panel.mayRestart }
         hasLaunched = true
         // The menu bar places the icon a moment after launch, and the window hangs under it.
-        if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [panel] in panel.open() } }
+        if !isQuiet { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.show() } }
     }
 
     /// Opened again from Finder or Spotlight.
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        panel.open()
+        show()
         return false
     }
 
@@ -68,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         model.importFiles(urls.filter(\.isFileURL))
         // So that the result can be seen. A launch opens the window itself.
-        if hasLaunched { panel.open() }
+        if hasLaunched { show() }
     }
 
     /// Started by macOS at login or by an update, not by a person: no window then.
@@ -78,4 +55,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return event?.eventID == kAEOpenApplication
             && event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
+
+    private func updateIcon(_ servers: [Server]) {
+        let (position, state) = switch servers.first(where: \.isOn)?.status {
+        case .connected: (Logo.on, "connected")
+        case .connecting, .reasserting: (Logo.connecting, "connecting")
+        default: (Logo.off, "disconnected")
+        }
+        motion.move(to: position)
+        item.button?.setAccessibilityLabel("VNP: \(state)")
+    }
+
+    // MARK: - Window
+
+    @objc private func toggle() {
+        if panel.isVisible { return hide() }
+        // The click on the icon may already have closed the window by taking the keyboard from it.
+        if .now - lastClosed > .milliseconds(200) { show() }
+    }
+
+    private func show() {
+        guard !panel.isVisible else { return panel.makeKeyAndOrderFront(nil) }
+        guard let icon = item.button?.window?.frame, let screen = item.button?.window?.screen ?? .main else { return }
+        model.isPanelOpen = true
+        panel.open(below: icon, on: screen)
+    }
+
+    private func hide() {
+        guard panel.isVisible else { return }
+        lastClosed = .now
+        panel.orderOut(nil)
+        model.isPanelOpen = false
+    }
+
+    /// A click elsewhere closes the window.
+    func windowDidResignKey(_ notification: Notification) { hide() }
 }
