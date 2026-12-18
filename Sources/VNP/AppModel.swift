@@ -159,6 +159,8 @@ final class AppModel: ObservableObject {
             if tunnel.status == .connected, old != .connected {
                 if notice?.server == tunnel.name, notice?.text != Self.withoutScripts { notice = nil }
                 try? await tunnel.finishMigration()
+                // Its address may have been out of reach when VNP opened.
+                try? await tunnel.protect(client: client)
             }
             if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
                 notice = Notice(server: tunnel.name, text: reason)

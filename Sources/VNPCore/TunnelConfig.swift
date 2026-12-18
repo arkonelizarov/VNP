@@ -144,20 +144,35 @@ public struct TunnelConfig: Equatable, Sendable {
         endpoint.hasPrefix("[") ? nil : endpoint.lastIndex(of: ":").map { String(endpoint[..<$0]) }
     }
 
-    /// True when the server carries all internet traffic, not just some addresses. Written as one
-    /// route or as its two halves. Only IPv4 counts: closing everything else off for a server
+    /// True when the server carries all internet traffic, not just some addresses, however its
+    /// routes are written. Home networks, other addresses that are not on the internet and the
+    /// servers' own may be left out. Only IPv4 counts: closing everything else off for a server
     /// that carries just IPv6 would cut the Mac off from most of the internet.
     public var routesAllTraffic: Bool {
-        let routes = Set(peers.joined().filter { $0.key == "AllowedIPs" }.flatMap { Self.list($0.value) }.compactMap(Self.ipv4Route))
-        return routes.contains("0/0") || routes.isSuperset(of: ["0/1", "128/1"])
+        let routes = peers.joined().filter { $0.key == "AllowedIPs" }.flatMap { Self.list($0.value) }.compactMap(Self.ipv4Range)
+        let servers = peers.joined().filter { $0.key == "Endpoint" }.compactMap { Self.host($0.value) }.compactMap(Self.ipv4Range)
+        var covered = 0
+        for range in (routes + servers + Self.notOnTheInternet).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if range.lowerBound > covered { return false }
+            covered = max(covered, range.upperBound)
+        }
+        return covered == 1 << 32
     }
 
-    /// "0/0", "0/1" or "128/1" for the routes that matter here, however their address is written.
-    private static func ipv4Route(_ value: String) -> String? {
-        let parts = value.split(separator: "/")
-        guard parts.count == 2, isIPv4(String(parts[0])), let prefix = Int(parts[1]), prefix <= 1,
-              let first = parts[0].split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
-        return "\(prefix == 1 && first >= 128 ? 128 : 0)/\(prefix)"
+    /// IPv4 addresses that are private or reserved, from the IANA registry.
+    private static let notOnTheInternet = [
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+        "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+    ].compactMap(ipv4Range)
+
+    /// The addresses of an IPv4 route, as numbers.
+    private static func ipv4Range(_ route: String) -> Range<Int>? {
+        let parts = route.split(separator: "/")
+        var address = in_addr()
+        guard let ip = parts.first, inet_pton(AF_INET, String(ip), &address) == 1,
+              let prefix = parts.count == 1 ? 32 : Int(parts[1]), (0...32).contains(prefix) else { return nil }
+        let size = 1 << (32 - prefix), start = Int(UInt32(bigEndian: address.s_addr)) / size * size
+        return start..<start + size
     }
 
     // MARK: - Validation

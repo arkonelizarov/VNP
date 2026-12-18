@@ -68,12 +68,36 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(try routesAll("10.0.0.0/8", "1.2.3.4/0"))
         #expect(try routesAll("0.0.0.0/1, 128.0.0.0/1"))
         #expect(try routesAll("0.0.0.0/1", "128.0.0.0/1"))
+        #expect(try routesAll("0.0.0.0/2, 64.0.0.0/2, 128.0.0.0/2, 192.0.0.0/2"))
+        #expect(try routesAll(Self.withoutHomeNetworks))
+    }
+
+    /// A common way to write "everything but home networks".
+    private static let withoutHomeNetworks = """
+        0.0.0.0/5, 8.0.0.0/7, 11.0.0.0/8, 12.0.0.0/6, 16.0.0.0/4, 32.0.0.0/3, 64.0.0.0/2, 128.0.0.0/3, 160.0.0.0/5, 168.0.0.0/6, \
+        172.0.0.0/12, 172.32.0.0/11, 172.64.0.0/10, 172.128.0.0/9, 173.0.0.0/8, 174.0.0.0/7, 176.0.0.0/4, 192.0.0.0/9, \
+        192.128.0.0/11, 192.160.0.0/13, 192.169.0.0/16, 192.170.0.0/15, 192.172.0.0/14, 192.176.0.0/12, 192.192.0.0/10, \
+        193.0.0.0/8, 194.0.0.0/7, 196.0.0.0/6, 200.0.0.0/5, 208.0.0.0/4
+        """
+
+    @Test func allowsAGapOnlyForTheServerItself() throws {
+        // Everything but 8.8.8.8.
+        let routes = (1...32).map { bits in
+            let size = 1 << (32 - bits), start = (0x0808_0808 ^ size) / size * size
+            return "\(start >> 24).\((start >> 16) & 255).\((start >> 8) & 255).\(start & 255)/\(bits)"
+        }.joined(separator: ", ")
+        func config(_ endpoint: String) throws -> TunnelConfig {
+            try TunnelConfig(parsing: conf(endpoint: endpoint).replacingOccurrences(of: "0.0.0.0/0, ::/0", with: routes))
+        }
+        #expect(try config("8.8.8.8:51820").routesAllTraffic)
+        #expect(try !config("8.8.4.4:51820").routesAllTraffic)
     }
 
     @Test func leavesOtherServersAlone() throws {
         #expect(try !routesAll("10.0.0.0/8, 192.168.1.5"))
         #expect(try !routesAll("::/0"))
         #expect(try !routesAll("0.0.0.0/1"))
+        #expect(try !routesAll(Self.withoutHomeNetworks.replacingOccurrences(of: "173.0.0.0/8, ", with: "")))
         #expect(try !routesAll("128.0.0.0/1, ::/1"))
         #expect(try !routesAll("0.0.0.0"))
         #expect(try !routesAll(""))
