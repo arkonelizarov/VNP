@@ -102,13 +102,12 @@ struct PanelView: View {
             .help("Add a server")
             .accessibilityLabel("Add a server")
             Spacer()
-            IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch", help: "Open VNP when you log in")
-            IconToggle(isOn: $model.autoUpdate, icon: "arrow.triangle.2.circlepath", name: "Auto-update",
-                       help: "Install new versions of VNP by itself")
+            IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
+            IconToggle(isOn: $model.autoUpdate, icon: "arrow.triangle.2.circlepath", name: "Auto-update")
             Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help("Quit VNP. The VPN stays as it is.")
+                .help("Quit")
                 .accessibilityLabel("Quit VNP")
         }
         .font(.system(size: 13, weight: .medium))
@@ -125,43 +124,23 @@ private func format(_ bytes: UInt64) -> String {
     return "\(number) \(units[unit])"
 }
 
-/// A small icon that is tinted when on. The tooltip says what it does and whether it is on.
+/// A small icon that is tinted when on. Its tooltip is short: "Auto-update on".
 private struct IconToggle: View {
     @Binding var isOn: Bool
     let icon: String
     let name: String
-    let help: String
 
     var body: some View {
         Button { isOn.toggle() } label: { Image(systemName: icon) }
             .buttonStyle(.borderless)
             .foregroundStyle(isOn ? Color.accentColor : .secondary.opacity(0.6))
-            .help("\(name): \(isOn ? "on" : "off"). \(help).")
+            .help("\(name) \(isOn ? "on" : "off")")
             .accessibilityLabel(name)
             .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 
-/// More actions for one server: for now, only Delete.
-private struct ServerMenu: View {
-    @ObservedObject var model: AppModel
-    let server: Server
-
-    var body: some View {
-        Menu {
-            Button("Delete…", role: .destructive) { model.remove(server) }
-        } label: {
-            Image(systemName: "ellipsis")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(server.endpoint)
-        .accessibilityLabel("Actions for \(server.name)")
-    }
-}
-
-/// One server in the list. Its switch, or a click anywhere on the row, turns it on or off.
+/// One server in the list. Its switch, or a click on the row, turns it on or off; right-click deletes it.
 private struct ServerRow: View {
     @ObservedObject var model: AppModel
     let server: Server
@@ -177,7 +156,6 @@ private struct ServerRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            ServerMenu(model: model, server: server)
             Toggle(server.name, isOn: Binding(get: { server.isOn }, set: { _ in toggle() }))
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -187,6 +165,8 @@ private struct ServerRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(server.isOn ? Color.green.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .contextMenu { Button("Delete…", role: .destructive) { model.remove(server) } }
+        .accessibilityAction(named: "Delete") { model.remove(server) }
         .disabled(model.isBusy)
     }
 
