@@ -19,6 +19,10 @@ final class ConfigService: NSObject, NSXPCListenerDelegate, ConfigServiceProtoco
         reply(failure { try ConfigStore.standard().remove(id: id) })
     }
 
+    func routesAllTraffic(id: String, reply: @escaping @Sendable (Bool, String?) -> Void) {
+        do { reply(try ConfigStore.standard().load(id: id).routesAllTraffic, nil) } catch { reply(false, error.localizedDescription) }
+    }
+
     private func failure(_ action: () throws -> Void) -> String? {
         do { try action() } catch { return error.localizedDescription }
         return nil

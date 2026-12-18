@@ -5,6 +5,8 @@ import Foundation
 @objc public protocol ConfigServiceProtocol {
     func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void)
     func remove(id: String, reply: @escaping @Sendable (String?) -> Void)
+    /// Says only yes or no: the config itself never leaves the extension.
+    func routesAllTraffic(id: String, reply: @escaping @Sendable (Bool, String?) -> Void)
 }
 
 /// Config files in the extension's own container, readable by root only.
@@ -51,12 +53,13 @@ public struct ConfigStore: Sendable {
     }
 }
 
-public protocol ConfigRemoving: Sendable {
+public protocol ConfigKeeping: Sendable {
     func remove(id: String) async throws
+    func routesAllTraffic(id: String) async throws -> Bool
 }
 
 /// The app's side of the connection to the system extension.
-public struct ConfigClient: ConfigRemoving {
+public struct ConfigClient: ConfigKeeping {
     private let service: String
     private let requirement: String
 
@@ -72,27 +75,34 @@ public struct ConfigClient: ConfigRemoving {
 
     public func save(_ config: TunnelConfig, id: String) async throws {
         let text = config.rendered
-        try await call { $0.save(text, id: id, reply: $1) }
+        try await call { service, reply in service.save(text, id: id) { reply((), $0) } }
     }
 
     public func remove(id: String) async throws {
-        try await call { $0.remove(id: id, reply: $1) }
+        try await call { service, reply in service.remove(id: id) { reply((), $0) } }
     }
 
-    private func call(_ body: (ConfigServiceProtocol, @escaping @Sendable (String?) -> Void) -> Void) async throws {
+    public func routesAllTraffic(id: String) async throws -> Bool {
+        try await call { $0.routesAllTraffic(id: id, reply: $1) }
+    }
+
+    private func call<Answer: Sendable>(
+        _ body: (ConfigServiceProtocol, @escaping @Sendable (Answer, String?) -> Void) -> Void
+    ) async throws -> Answer {
         let connection = NSXPCConnection(machServiceName: service)
         connection.remoteObjectInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
         connection.setCodeSigningRequirement(requirement)
         connection.resume()
         defer { connection.invalidate() }
         // XPC calls exactly one of the two handlers.
-        let failure: String? = await withCheckedContinuation { continuation in
+        return try await withCheckedThrowingContinuation { continuation in
             let proxy = connection.remoteObjectProxyWithErrorHandler { _ in
-                continuation.resume(returning: "VNP's network extension is not running. Allow it in System Settings, then try again.")
+                continuation.resume(throwing: TunnelError("VNP's network extension is not running. Allow it in System Settings, then try again."))
             }
-            guard let service = proxy as? ConfigServiceProtocol else { return continuation.resume(returning: "Internal error.") }
-            body(service) { continuation.resume(returning: $0) }
+            guard let service = proxy as? ConfigServiceProtocol else { return continuation.resume(throwing: TunnelError("Internal error.")) }
+            body(service) { answer, failure in
+                if let failure { continuation.resume(throwing: TunnelError(failure)) } else { continuation.resume(returning: answer) }
+            }
         }
-        if let failure { throw TunnelError(failure) }
     }
 }

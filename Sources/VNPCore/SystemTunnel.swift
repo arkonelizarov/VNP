@@ -27,6 +27,7 @@ public final class SystemTunnel {
         settings.providerBundleIdentifier = extensionID
         settings.serverAddress = config.endpoint ?? name
         settings.providerConfiguration = ["autoConnect": autoConnect, "id": id]
+        settings.closeBypass(config.routesAllTraffic)
         let manager = NETunnelProviderManager()
         manager.protocolConfiguration = settings
         manager.localizedDescription = name
@@ -69,10 +70,19 @@ public final class SystemTunnel {
     }
 
     /// The keys go first: if that fails, the server stays in the list and can be deleted again.
-    public func remove(client: some ConfigRemoving) async throws {
+    public func remove(client: some ConfigKeeping) async throws {
         if let id = configID { try await client.remove(id: id) }
         if let reference = settings?.passwordReference { try TunnelKeychain.delete(reference: reference) }
         try await manager.removeFromPreferences()
+    }
+
+    /// Servers added before VNP 0.5 get the protection too. It works from the next connection on.
+    public func protect(client: some ConfigKeeping) async throws {
+        guard let id = configID, let settings else { return }
+        let isFull = try await client.routesAllTraffic(id: id)
+        guard settings.includeAllNetworks != isFull else { return }
+        settings.closeBypass(isFull)
+        try await save(onDemand: manager.isOnDemandEnabled)
     }
 
     /// VNP 0.2 kept the config in the user's keychain, which the system extension cannot read.
@@ -108,5 +118,15 @@ public final class SystemTunnel {
         try await manager.saveToPreferences()
         // A profile must be loaded again before it can be started.
         try await manager.loadFromPreferences()
+    }
+}
+
+private extension NETunnelProviderProtocol {
+    /// For a server that carries all traffic, macOS lets nothing around the VPN while it is on: not
+    /// when it drops, and not when a network or an app asks for another way out. Printers and other
+    /// devices on the local network stay reachable.
+    func closeBypass(_ isClosed: Bool) {
+        includeAllNetworks = isClosed
+        excludeLocalNetworks = isClosed
     }
 }

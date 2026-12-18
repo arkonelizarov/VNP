@@ -56,6 +56,30 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
     }
 }
 
+@Suite struct RouteTests {
+    private func routesAll(_ routes: String...) throws -> Bool {
+        let lines = routes.map { "AllowedIPs = \($0)" }.joined(separator: "\n")
+        return try TunnelConfig(parsing: conf().replacingOccurrences(of: "AllowedIPs = 0.0.0.0/0, ::/0", with: lines)).routesAllTraffic
+    }
+
+    @Test func findsServersThatCarryEverything() throws {
+        #expect(try routesAll("0.0.0.0/0, ::/0"))
+        #expect(try routesAll("0.0.0.0/0"))
+        #expect(try routesAll("10.0.0.0/8", "1.2.3.4/0"))
+        #expect(try routesAll("0.0.0.0/1, 128.0.0.0/1"))
+        #expect(try routesAll("0.0.0.0/1", "128.0.0.0/1"))
+    }
+
+    @Test func leavesOtherServersAlone() throws {
+        #expect(try !routesAll("10.0.0.0/8, 192.168.1.5"))
+        #expect(try !routesAll("::/0"))
+        #expect(try !routesAll("0.0.0.0/1"))
+        #expect(try !routesAll("128.0.0.0/1, ::/1"))
+        #expect(try !routesAll("0.0.0.0"))
+        #expect(try !routesAll(""))
+    }
+}
+
 @Suite struct SystemTunnelTests {
     @Test func sumsPeersAndFindsLatestHandshake() {
         let stats = TunnelStatistics(runtime: "private_key=00\nrx_bytes=5\ntx_bytes=1\nlast_handshake_time_sec=100\npublic_key=aa\nrx_bytes=7\ntx_bytes=2\nlast_handshake_time_sec=0\n")
@@ -97,22 +121,34 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
     }
 }
 
-/// Never reaches macOS: it only notes that the profile was about to be deleted.
+/// Never reaches macOS: it only notes what would have been done to the profile.
 private final class FakeManager: NETunnelProviderManager, @unchecked Sendable {
     nonisolated(unsafe) var isRemoved = false
+    nonisolated(unsafe) var saves = 0
+    override func saveToPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil) {
+        saves += 1
+        completionHandler?(nil)
+    }
+    override func loadFromPreferences(completionHandler: @escaping @Sendable ((any Error)?) -> Void) { completionHandler(nil) }
     override func removeFromPreferences(completionHandler: (@Sendable ((any Error)?) -> Void)? = nil) {
         isRemoved = true
         completionHandler?(nil)
     }
 }
 
-private struct FakeClient: ConfigRemoving {
+private struct FakeClient: ConfigKeeping {
     let isWorking: Bool
+    var isFull = false
     func remove(id: String) async throws { if !isWorking { throw TunnelError("The extension is not running.") } }
+    func routesAllTraffic(id: String) async throws -> Bool {
+        if !isWorking { throw TunnelError("The extension is not running.") }
+        return isFull
+    }
 }
 
-@MainActor @Suite struct RemovalTests {
-    private func tunnel(_ manager: FakeManager) -> SystemTunnel {
+@MainActor @Suite struct ProfileTests {
+    private func tunnel(_ manager: FakeManager, keep: Bool = false) -> SystemTunnel {
+        if keep, manager.protocolConfiguration != nil { return SystemTunnel(manager) }
         let settings = NETunnelProviderProtocol()
         settings.providerConfiguration = ["id": UUID().uuidString]
         manager.protocolConfiguration = settings
@@ -123,6 +159,26 @@ private struct FakeClient: ConfigRemoving {
         let manager = FakeManager()
         await #expect(throws: TunnelError.self) { try await tunnel(manager).remove(client: FakeClient(isWorking: false)) }
         #expect(!manager.isRemoved)
+    }
+
+    @Test func closesTheBypassOnceAndOnlyWhereItIsNeeded() async throws {
+        let full = FakeManager(), partial = FakeManager()
+        full.isOnDemandEnabled = true
+        for _ in 1...2 {
+            try await tunnel(full, keep: true).protect(client: FakeClient(isWorking: true, isFull: true))
+            try await tunnel(partial, keep: true).protect(client: FakeClient(isWorking: true))
+        }
+        #expect(full.protocolConfiguration?.includeAllNetworks == true)
+        #expect(full.protocolConfiguration?.excludeLocalNetworks == true)
+        #expect(full.saves == 1 && full.isOnDemandEnabled)
+        #expect(partial.protocolConfiguration?.includeAllNetworks == false)
+        #expect(partial.saves == 0)
+    }
+
+    @Test func changesNothingWhenTheExtensionDoesNotAnswer() async {
+        let manager = FakeManager()
+        await #expect(throws: TunnelError.self) { try await tunnel(manager).protect(client: FakeClient(isWorking: false)) }
+        #expect(manager.saves == 0)
     }
 
     @Test func removesTheServerAfterItsConfig() async throws {

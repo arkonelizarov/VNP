@@ -122,6 +122,22 @@ public struct TunnelConfig: Equatable, Sendable {
         peers.first?.first { $0.key == "Endpoint" }?.value
     }
 
+    /// True when the server carries all internet traffic, not just some addresses. Written as one
+    /// route or as its two halves. Only IPv4 counts: closing everything else off for a server
+    /// that carries just IPv6 would cut the Mac off from most of the internet.
+    public var routesAllTraffic: Bool {
+        let routes = Set(peers.joined().filter { $0.key == "AllowedIPs" }.flatMap { Self.list($0.value) }.compactMap(Self.ipv4Route))
+        return routes.contains("0/0") || routes.isSuperset(of: ["0/1", "128/1"])
+    }
+
+    /// "0/0", "0/1" or "128/1" for the routes that matter here, however their address is written.
+    private static func ipv4Route(_ value: String) -> String? {
+        let parts = value.split(separator: "/")
+        guard parts.count == 2, isIPv4(String(parts[0])), let prefix = Int(parts[1]), prefix <= 1,
+              let first = parts[0].split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
+        return "\(prefix == 1 && first >= 128 ? 128 : 0)/\(prefix)"
+    }
+
     // MARK: - Validation
 
     private static func list(_ value: String) -> [String] {

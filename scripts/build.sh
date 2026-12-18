@@ -20,7 +20,7 @@ fi
 
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
 # timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change.
-engine=$(go version; cat Vendor/WireGuard/WireGuardKitGo/{go.mod,go.sum,*.go,*.diff})
+engine=$(go version; cat Vendor/WireGuard/WireGuardKitGo/*)
 if [[ ! -f build/engine/libwg-go.a || "$engine" != "$(cat build/engine/inputs 2>/dev/null)" ]]; then
 	rm -rf build/engine build/engine-tmp
 	mkdir -p build/engine

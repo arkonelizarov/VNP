@@ -114,7 +114,10 @@ final class AppModel: ObservableObject {
     private func start() async {
         await reload()
         for tunnel in tunnels {
-            do { try await tunnel.migrate(extensionID: extensionID, client: client) } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
+            do {
+                try await tunnel.migrate(extensionID: extensionID, client: client)
+                try await tunnel.protect(client: client)
+            } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
         }
         publish()
         // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
