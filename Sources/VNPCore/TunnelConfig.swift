@@ -122,6 +122,59 @@ public struct TunnelConfig: Equatable, Sendable {
         peers.first?.first { $0.key == "Endpoint" }?.value
     }
 
+    /// The servers given by name: their addresses must be looked up before connecting.
+    public var hosts: [String] {
+        var seen = Set<String>()
+        return peers.joined().filter { $0.key == "Endpoint" }.compactMap { Self.host($0.value) }
+            .filter { !Self.isIP($0) && seen.insert($0).inserted }
+    }
+
+    /// The same config with known addresses in place of names.
+    public func reaching(_ addresses: [String: String]) -> TunnelConfig {
+        var copy = self
+        copy.peers = peers.map { $0.map { entry in
+            guard entry.key == "Endpoint", let host = Self.host(entry.value), let address = addresses[host], Self.isIP(address) else { return entry }
+            return (entry.key, (Self.isIPv6(address) ? "[\(address)]" : address) + entry.value.dropFirst(host.count))
+        } }
+        return copy
+    }
+
+    /// Nil for an IPv6 address in brackets, which needs no lookup.
+    private static func host(_ endpoint: String) -> String? {
+        endpoint.hasPrefix("[") ? nil : endpoint.lastIndex(of: ":").map { String(endpoint[..<$0]) }
+    }
+
+    /// True when the server carries all internet traffic, not just some addresses, however its
+    /// routes are written. Home networks, other addresses that are not on the internet and the
+    /// servers' own may be left out. Only IPv4 counts: closing everything else off for a server
+    /// that carries just IPv6 would cut the Mac off from most of the internet.
+    public var routesAllTraffic: Bool {
+        let routes = peers.joined().filter { $0.key == "AllowedIPs" }.flatMap { Self.list($0.value) }.compactMap(Self.ipv4Range)
+        let servers = peers.joined().filter { $0.key == "Endpoint" }.compactMap { Self.host($0.value) }.compactMap(Self.ipv4Range)
+        var covered = 0
+        for range in (routes + servers + Self.notOnTheInternet).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if range.lowerBound > covered { return false }
+            covered = max(covered, range.upperBound)
+        }
+        return covered == 1 << 32
+    }
+
+    /// IPv4 addresses that are private or reserved, from the IANA registry.
+    private static let notOnTheInternet = [
+        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24",
+        "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
+    ].compactMap(ipv4Range)
+
+    /// The addresses of an IPv4 route, as numbers.
+    private static func ipv4Range(_ route: String) -> Range<Int>? {
+        let parts = route.split(separator: "/")
+        var address = in_addr()
+        guard let ip = parts.first, inet_pton(AF_INET, String(ip), &address) == 1,
+              let prefix = parts.count == 1 ? 32 : Int(parts[1]), (0...32).contains(prefix) else { return nil }
+        let size = 1 << (32 - prefix), start = Int(UInt32(bigEndian: address.s_addr)) / size * size
+        return start..<start + size
+    }
+
     // MARK: - Validation
 
     private static func list(_ value: String) -> [String] {
@@ -163,7 +216,7 @@ public struct TunnelConfig: Equatable, Sendable {
 
     private static func isIPv4(_ value: String) -> Bool { var a = in_addr(); return inet_pton(AF_INET, value, &a) == 1 }
     private static func isIPv6(_ value: String) -> Bool { var a = in6_addr(); return inet_pton(AF_INET6, value, &a) == 1 }
-    private static func isIP(_ value: String) -> Bool { isIPv4(value) || isIPv6(value) }
+    static func isIP(_ value: String) -> Bool { isIPv4(value) || isIPv6(value) }
 
     private static func isCIDR(_ value: String) -> Bool {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)

@@ -7,12 +7,15 @@ settings:
   base:
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.4.8"
-    CURRENT_PROJECT_VERSION: "13"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "22"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
     KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(VNP_BUNDLE_ID)
     APP_GROUP: $(DEVELOPMENT_TEAM).$(VNP_BUNDLE_ID)
+    # Its own name for every build: macOS may start the new extension before the old one is gone,
+    # and a name still taken would leave the new one out of the app's reach.
+    SERVICE: $(APP_GROUP).network.$(CURRENT_PROJECT_VERSION)
 targets:
   VNPCore:
     type: library.static
@@ -34,7 +37,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSUIElement: true
-        VNPService: $(APP_GROUP).network
+        VNPService: $(SERVICE)
         VNPTeam: $(DEVELOPMENT_TEAM)
         VNPUpdateRepository: $(VNP_UPDATE_REPOSITORY)
         CFBundleDocumentTypes:
@@ -66,7 +69,7 @@ targets:
         VNPAppID: $(VNP_BUNDLE_ID)
         VNPTeam: $(DEVELOPMENT_TEAM)
         NetworkExtension:
-          NEMachServiceName: $(APP_GROUP).network
+          NEMachServiceName: $(SERVICE)
           NEProviderClasses:
             com.apple.networkextension.packet-tunnel: $(PRODUCT_MODULE_NAME).PacketTunnelProvider
     entitlements:

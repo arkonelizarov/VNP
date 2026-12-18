@@ -3,6 +3,7 @@
 
 import Foundation
 import NetworkExtension
+import VNPCore
 
 #if SWIFT_PACKAGE
 import WireGuardKitGo
@@ -56,15 +57,29 @@ public class WireGuardAdapter {
     /// Adapter state.
     private var state: State = .stopped
 
-    /// Tunnel device file descriptor.
-    private var tunnelFileDescriptor: Int32? {
+    /// VNP: the interface macOS made for this connection, and everyone else's in this process.
+    private static let claims = InterfaceClaims()
+    private var interface: InterfaceClaims.Interface?
+
+    /// Must be called as soon as the tunnel starts, while only its own interface is unclaimed.
+    public func claimInterface() {
+        workQueue.sync { interface = interface ?? Self.claims.claim(from: Self.openInterfaces) }
+    }
+
+    private func releaseInterface() {
+        interface.map(Self.claims.release)
+        interface = nil
+    }
+
+    /// Tunnel devices open in this process.
+    private static var openInterfaces: [InterfaceClaims.Interface] {
         var ctlInfo = ctl_info()
         withUnsafeMutablePointer(to: &ctlInfo.ctl_name) {
             $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: $0.pointee)) {
                 _ = strcpy($0, "com.apple.net.utun_control")
             }
         }
-        for fd: Int32 in 0...1024 {
+        return (0...1024).compactMap { (fd: Int32) in
             var addr = sockaddr_ctl()
             var ret: Int32 = -1
             var len = socklen_t(MemoryLayout.size(ofValue: addr))
@@ -74,19 +89,23 @@ public class WireGuardAdapter {
                 }
             }
             if ret != 0 || addr.sc_family != AF_SYSTEM {
-                continue
+                return nil
             }
             if ctlInfo.ctl_id == 0 {
                 ret = ioctl(fd, CTLIOCGINFO, &ctlInfo)
                 if ret != 0 {
-                    continue
+                    return nil
                 }
             }
-            if addr.sc_id == ctlInfo.ctl_id {
-                return fd
-            }
+            return addr.sc_id == ctlInfo.ctl_id ? name(of: fd).map { .init(descriptor: fd, name: $0) } : nil
         }
-        return nil
+    }
+
+    private static func name(of tunnelFileDescriptor: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(IFNAMSIZ))
+        var length = socklen_t(buffer.count)
+        let result = getsockopt(tunnelFileDescriptor, 2 /* SYSPROTO_CONTROL */, 2 /* UTUN_OPT_IFNAME */, &buffer, &length)
+        return result == 0 ? String(cString: buffer) : nil
     }
 
     /// Returns a WireGuard version.
@@ -95,32 +114,6 @@ public class WireGuardAdapter {
         let str = String(cString: ver)
         free(UnsafeMutableRawPointer(mutating: ver))
         return str
-    }
-
-    /// Returns the tunnel device interface name, or nil on error.
-    /// - Returns: String.
-    public var interfaceName: String? {
-        guard let tunnelFileDescriptor = self.tunnelFileDescriptor else { return nil }
-
-        var buffer = [UInt8](repeating: 0, count: Int(IFNAMSIZ))
-
-        return buffer.withUnsafeMutableBufferPointer { mutableBufferPointer in
-            guard let baseAddress = mutableBufferPointer.baseAddress else { return nil }
-
-            var ifnameSize = socklen_t(IFNAMSIZ)
-            let result = getsockopt(
-                tunnelFileDescriptor,
-                2 /* SYSPROTO_CONTROL */,
-                2 /* UTUN_OPT_IFNAME */,
-                baseAddress,
-                &ifnameSize)
-
-            if result == 0 {
-                return String(cString: baseAddress)
-            } else {
-                return nil
-            }
-        }
     }
 
     // MARK: - Initialization
@@ -148,6 +141,7 @@ public class WireGuardAdapter {
         if case .started(let handle, _) = self.state {
             wgTurnOff(handle)
         }
+        releaseInterface()
     }
 
     // MARK: - Public methods
@@ -213,6 +207,7 @@ public class WireGuardAdapter {
     /// - Parameter completionHandler: completion handler.
     public func stop(completionHandler: @escaping (WireGuardAdapterError?) -> Void) {
         workQueue.async {
+            defer { self.releaseInterface() }
             switch self.state {
             case .started(let handle, _):
                 wgTurnOff(handle)
@@ -369,7 +364,7 @@ public class WireGuardAdapter {
     /// - Throws: an error of type `WireGuardAdapterError`
     /// - Returns: tunnel handle
     private func startWireGuardBackend(wgConfig: String) throws -> Int32 {
-        guard let tunnelFileDescriptor = self.tunnelFileDescriptor else {
+        guard let tunnelFileDescriptor = interface?.descriptor else {
             throw WireGuardAdapterError.cannotLocateTunnelFileDescriptor
         }
 

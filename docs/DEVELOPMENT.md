@@ -30,6 +30,9 @@ VNP uses the VPN support built into macOS (Network Extension) and WireGuard's ow
 
 - macOS manages routes, DNS and auto-connect, so the VPN also works while VNP is closed.
 - Configs contain private keys, so VNP's system extension keeps them in its own folder, readable by the system only.
+- While a server that carries all traffic is on, macOS keeps other traffic from going around it. Name lookups are blocked
+  too, so VNP looks the server up before connecting and remembers its last address. If the address changes while the server is
+  on, turning it off and on finds the new one.
 - `PreUp`, `PostUp`, `PreDown` and `PostDown` scripts are never run.
 - AmneziaWG configs are not supported.
 

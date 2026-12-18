@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -57,6 +58,16 @@ type tunnelHandle struct {
 }
 
 var tunnelHandles = make(map[int32]tunnelHandle)
+
+// VNP: while one server replaces another, both connections may call in at once.
+var tunnelHandlesLock sync.Mutex
+
+func handle(number int32) (tunnelHandle, bool) {
+	tunnelHandlesLock.Lock()
+	defer tunnelHandlesLock.Unlock()
+	found, ok := tunnelHandles[number]
+	return found, ok
+}
 
 func init() {
 	signals := make(chan os.Signal)
@@ -119,6 +130,8 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 	dev.Up()
 	logger.Verbosef("Device started")
 
+	tunnelHandlesLock.Lock()
+	defer tunnelHandlesLock.Unlock()
 	var i int32
 	for i = 0; i < math.MaxInt32; i++ {
 		if _, exists := tunnelHandles[i]; !exists {
@@ -135,17 +148,18 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 
 //export wgTurnOff
 func wgTurnOff(tunnelHandle int32) {
+	tunnelHandlesLock.Lock()
 	dev, ok := tunnelHandles[tunnelHandle]
-	if !ok {
-		return
-	}
 	delete(tunnelHandles, tunnelHandle)
-	dev.Close()
+	tunnelHandlesLock.Unlock()
+	if ok {
+		dev.Close()
+	}
 }
 
 //export wgSetConfig
 func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
-	dev, ok := tunnelHandles[tunnelHandle]
+	dev, ok := handle(tunnelHandle)
 	if !ok {
 		return 0
 	}
@@ -162,7 +176,7 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
 
 //export wgGetConfig
 func wgGetConfig(tunnelHandle int32) *C.char {
-	device, ok := tunnelHandles[tunnelHandle]
+	device, ok := handle(tunnelHandle)
 	if !ok {
 		return nil
 	}
@@ -175,7 +189,7 @@ func wgGetConfig(tunnelHandle int32) *C.char {
 
 //export wgBumpSockets
 func wgBumpSockets(tunnelHandle int32) {
-	dev, ok := tunnelHandles[tunnelHandle]
+	dev, ok := handle(tunnelHandle)
 	if !ok {
 		return
 	}
@@ -195,7 +209,7 @@ func wgBumpSockets(tunnelHandle int32) {
 
 //export wgDisableSomeRoamingForBrokenMobileSemantics
 func wgDisableSomeRoamingForBrokenMobileSemantics(tunnelHandle int32) {
-	dev, ok := tunnelHandles[tunnelHandle]
+	dev, ok := handle(tunnelHandle)
 	if !ok {
 		return
 	}

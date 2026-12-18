@@ -61,6 +61,8 @@ final class AppModel: ObservableObject {
 
     private var tunnels: [SystemTunnel] = []
     private var lastStatus: [String: NEVPNStatus] = [:]
+    /// What the user asked for last. It replaces anything still under way.
+    private var pending: (name: String, task: Task<Void, Never>)?
     private var statisticsLoop: Task<Void, Never>?
     private let extensionID = (Bundle.main.bundleIdentifier ?? "") + ".network"
     private let client: ConfigClient
@@ -74,7 +76,7 @@ final class AppModel: ObservableObject {
     var isBusy: Bool { servers.contains { [.connecting, .disconnecting, .reasserting].contains($0.status) } }
 
     /// Connecting, adding a server, or showing the panel or a dialog: no moment to restart for an update.
-    private var isInUse: Bool { isBusy || adding > 0 || NSApp.keyWindow != nil || NSApp.modalWindow != nil }
+    private var isInUse: Bool { isBusy || pending != nil || adding > 0 || NSApp.keyWindow != nil || NSApp.modalWindow != nil }
     private var adding = 0
 
     init() {
@@ -126,11 +128,14 @@ final class AppModel: ObservableObject {
     private func start() async {
         await reload()
         for tunnel in tunnels {
-            do { try await tunnel.migrate(extensionID: extensionID, client: client) } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
+            do {
+                try await tunnel.migrate(extensionID: extensionID, client: client)
+                try await tunnel.protect(client: client)
+            } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
         }
         publish()
         // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
-        if active == nil, let tunnel = tunnels.first(where: \.isAutoConnect) { connect(tunnel.name) }
+        if active == nil, pending == nil, let tunnel = tunnels.first(where: \.isAutoConnect) { connect(tunnel.name) }
     }
 
     private func reload() async {
@@ -154,6 +159,8 @@ final class AppModel: ObservableObject {
             if tunnel.status == .connected, old != .connected {
                 if notice?.server == tunnel.name, notice?.text != Self.withoutScripts { notice = nil }
                 try? await tunnel.finishMigration()
+                // Its address may have been out of reach when VNP opened.
+                try? await tunnel.protect(client: client)
             }
             if tunnel.status == .disconnected, old == .connecting, let reason = await tunnel.lastError() {
                 notice = Notice(server: tunnel.name, text: reason)
@@ -176,19 +183,22 @@ final class AppModel: ObservableObject {
         selectedName = name
         // Not at launch, when nobody has seen the notice yet.
         if isPanelOpen { notice = nil }
-        run(name) { [tunnels] tunnel in
-            // macOS runs one VPN at a time and stops the other one itself.
-            for other in tunnels where other.name != name { try await other.pauseAutoConnect() }
-            try await tunnel.connect()
+        run(name) { [tunnels, client] tunnel in
+            try await tunnel.connect(insteadOf: tunnels.filter { $0.name != name }, client: client)
         }
     }
 
     private func run(_ name: String, _ action: @escaping @MainActor (SystemTunnel) async throws -> Void) {
         guard let tunnel = tunnels.first(where: { $0.name == name }) else { return }
-        Task {
-            do { try await action(tunnel) } catch { notice = Notice(server: name, text: error.localizedDescription) }
+        let previous = pending?.task
+        previous?.cancel()
+        pending = (name, Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            do { try await action(tunnel) } catch is CancellationError {} catch { notice = Notice(server: name, text: error.localizedDescription) }
+            if !Task.isCancelled { pending = nil }
             publish()
-        }
+        })
     }
 
     func openExtensionSettings() {
@@ -286,7 +296,13 @@ final class AppModel: ObservableObject {
         alert.addButton(withTitle: "Cancel")
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let connecting = pending?.name == server.name ? pending?.task : nil
+        if let connecting {
+            connecting.cancel()
+            pending = nil
+        }
         Task {
+            await connecting?.value
             do { try await tunnels.first { $0.name == server.name }?.remove(client: client) }
             catch { notice = Notice(server: server.name, text: error.localizedDescription) }
             await reload()
