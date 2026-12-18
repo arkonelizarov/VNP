@@ -19,9 +19,10 @@ if [[ ${1:-} == --test ]]; then
 fi
 
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
-# timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change.
+# timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change, and for
+# every release, so that a release comes from its commit alone.
 engine=$(go version; cat Vendor/WireGuard/WireGuardKitGo/*)
-if [[ ! -f build/engine/libwg-go.a || "$engine" != "$(cat build/engine/inputs 2>/dev/null)" ]]; then
+if [[ ${1:-} == --release || ! -f build/engine/libwg-go.a || "$engine" != "$(cat build/engine/inputs 2>/dev/null)" ]]; then
 	rm -rf build/engine build/engine-tmp
 	mkdir -p build/engine
 	make -C Vendor/WireGuard/WireGuardKitGo ARCHS=arm64 DEPLOYMENT_TARGET_CLANG_FLAG_NAME=mmacosx-version-min \

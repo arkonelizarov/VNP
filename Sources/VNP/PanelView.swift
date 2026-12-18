@@ -1,12 +1,12 @@
 import SwiftUI
 import VNPCore
 
-enum FooterIcon { case launch, update, quit }
+enum FooterItem { case launch, update, quit }
 
 struct PanelView: View {
     @ObservedObject var model: AppModel
     /// The footer icon under the pointer.
-    @State var hovered: FooterIcon?
+    @State var hovered: FooterItem?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -104,7 +104,7 @@ struct PanelView: View {
     private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
 
     private var footer: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 16) {
             Menu {
                 Button("From .conf File…") { model.importFiles() }
                 Button("From Clipboard") { model.importClipboard() }
@@ -117,14 +117,16 @@ struct PanelView: View {
             .help("Add a server")
             Spacer()
                 .overlay(alignment: .trailing) { tip }
-            IconToggle(isOn: $model.autoLaunch, icon: "play.circle", name: "Auto-launch")
+            FooterButton(icon: model.autoLaunch ? .launchOn : .launchOff, isOn: model.autoLaunch, isHovered: hovered == .launch) { model.autoLaunch.toggle() }
+                .accessibilityLabel("Auto-launch")
+                .accessibilityValue(model.autoLaunch ? "On" : "Off")
                 .onHover { hover(.launch, $0) }
-            IconToggle(isOn: $model.autoUpdate, icon: "checkmark.icloud", name: "Auto-update")
+            FooterButton(icon: model.autoUpdate ? .updateOn : .updateOff, isOn: model.autoUpdate, isHovered: hovered == .update) { model.autoUpdate.toggle() }
+                .accessibilityLabel("Auto-update")
+                .accessibilityValue(model.autoUpdate ? "On" : "Off")
                 .accessibilityHint("Version \(version)")
                 .onHover { hover(.update, $0) }
-            Button { NSApp.terminate(nil) } label: { Image(systemName: "power") }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
+            FooterButton(icon: .quit, isHovered: hovered == .quit) { NSApp.terminate(nil) }
                 .keyboardShortcut("q")
                 .onHover { hover(.quit, $0) }
                 .accessibilityLabel("Quit VNP")
@@ -153,13 +155,13 @@ struct PanelView: View {
         switch hovered {
         case .launch: "Auto-launch \(model.autoLaunch ? "on" : "off")"
         case .update where model.autoUpdate && model.updateNote != nil: model.updateNote
-        case .update: "Auto-update \(model.autoUpdate ? "on" : "off") · \(version)"
+        case .update: "Auto-update \(model.autoUpdate ? "on" : "off"), \(version)"
         case .quit: "Quit"
         case nil: nil
         }
     }
 
-    private func hover(_ icon: FooterIcon, _ inside: Bool) {
+    private func hover(_ icon: FooterItem, _ inside: Bool) {
         if inside { hovered = icon } else if hovered == icon { hovered = nil }
     }
 }
@@ -174,18 +176,21 @@ private func format(_ bytes: UInt64) -> String {
     return "\(number) \(units[unit])"
 }
 
-/// A small icon that is tinted when on.
-private struct IconToggle: View {
-    @Binding var isOn: Bool
-    let icon: String
-    let name: String
+/// An icon at the bottom of the window. Easier to hit than it looks, without taking more room.
+private struct FooterButton: View {
+    let icon: FooterIcon
+    var isOn = false
+    let isHovered: Bool
+    let action: () -> Void
 
     var body: some View {
-        Button { isOn.toggle() } label: { Image(systemName: icon) }
-            .buttonStyle(.borderless)
-            .foregroundStyle(isOn ? Color.accentColor : .secondary.opacity(0.6))
-            .accessibilityLabel(name)
-            .accessibilityValue(isOn ? "On" : "Off")
+        Button(action: action) {
+            icon.image
+                .frame(width: 18, height: 15.5)
+                .contentShape(Rectangle().size(width: 28, height: 28).offset(x: -5, y: -6.25))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(isOn ? Color.accentColor : .primary.opacity(isHovered ? 1 : 0.68))
     }
 }
 
