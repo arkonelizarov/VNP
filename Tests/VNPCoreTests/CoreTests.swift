@@ -95,6 +95,54 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
     }
 }
 
+@Suite struct ServerAddressTests {
+    @Test func putsKnownAddressesInPlaceOfNames() throws {
+        let config = try TunnelConfig(parsing: conf())
+        #expect(config.hosts == ["vpn.example.com"])
+        #expect(config.reaching(["vpn.example.com": "192.0.2.7"]).endpoint == "192.0.2.7:51820")
+        #expect(config.reaching(["vpn.example.com": "2001:db8::7"]).endpoint == "[2001:db8::7]:51820")
+        #expect(config.reaching(["vpn.example.com": "evil\nPostUp = x"]) == config)
+        #expect(config.reaching([:]) == config)
+        for address in ["192.0.2.7:51820", "[2001:db8::7]:51820"] {
+            #expect(try TunnelConfig(parsing: conf(endpoint: address)).hosts.isEmpty)
+        }
+    }
+
+    @Test func findsOnlyWhatExists() async {
+        let found = await ServerLookup.find(["localhost", "nowhere.invalid"], within: 10)
+        #expect(found == ["localhost": "127.0.0.1"])
+    }
+
+    @Test func neverWaitsLongerThanAsked() async {
+        let start = ContinuousClock.now
+        _ = await ServerLookup.find(["nowhere.invalid"], within: 0)
+        #expect(ContinuousClock.now - start < .seconds(2))
+    }
+}
+
+@Suite struct InterfaceTests {
+    private let old = InterfaceClaims.Interface(descriptor: 5, name: "utun4"), new = InterfaceClaims.Interface(descriptor: 9, name: "utun9")
+
+    @Test func takesTheNewInterfaceWhileTheOldOneIsStillOpen() {
+        let claims = InterfaceClaims()
+        #expect(claims.claim(from: [old]) == old)
+        #expect(claims.claim(from: [old, new]) == new)
+        #expect(claims.claim(from: [old, new]) == nil)
+        claims.release(old)
+        let third = InterfaceClaims.Interface(descriptor: 3, name: "utun5")
+        #expect(claims.claim(from: [third, old, new]) == third)
+    }
+
+    @Test func recognizesAReusedInterface() {
+        let claims = InterfaceClaims()
+        #expect(claims.claim(from: [old]) == old)
+        claims.release(old)
+        #expect(claims.claim(from: [old]) == old)
+        #expect(claims.claim(from: []) == nil)
+        #expect(claims.claim(from: [old]) == old)
+    }
+}
+
 @Suite struct ConfigStoreTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "vnp-" + UUID().uuidString)
 
@@ -111,6 +159,21 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         try store.remove(id: id)
         try store.remove(id: id)
         #expect(throws: TunnelError.self) { try store.load(id: id) }
+    }
+
+    @Test func remembersAddressesOfItsOwnServersOnly() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ConfigStore(folder: folder), id = UUID().uuidString
+        try store.save(conf(), id: id)
+        #expect(try !store.remember(["vpn.example.com": "not an address", "other.example.com": "192.0.2.1"], id: id))
+        #expect(try store.addresses(id: id).isEmpty)
+        #expect(try store.remember(["vpn.example.com": "192.0.2.7"], id: id))
+        #expect(try store.remember([:], id: id))
+        #expect(try store.remember(["vpn.example.com": "192.0.2.8"], id: id))
+        #expect(try store.addresses(id: id) == ["vpn.example.com": "192.0.2.8"])
+        #expect(throws: TunnelError.self) { try store.remember([:], id: "../x") }
+        try store.remove(id: id)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func rejectsPathsAndBadConfigs() {
@@ -139,6 +202,11 @@ private final class FakeManager: NETunnelProviderManager, @unchecked Sendable {
 private struct FakeClient: ConfigKeeping {
     let isWorking: Bool
     var isFull = false
+    var names: [String] = []
+    /// Whether an address is known from before.
+    var isKnown = false
+    func hosts(id: String) async throws -> [String] { names }
+    func remember(_ addresses: [String: String], id: String) async throws -> Bool { isKnown || addresses.count == names.count }
     func remove(id: String) async throws { if !isWorking { throw TunnelError("The extension is not running.") } }
     func routesAllTraffic(id: String) async throws -> Bool {
         if !isWorking { throw TunnelError("The extension is not running.") }
@@ -179,6 +247,20 @@ private struct FakeClient: ConfigKeeping {
         let manager = FakeManager()
         await #expect(throws: TunnelError.self) { try await tunnel(manager).protect(client: FakeClient(isWorking: false)) }
         #expect(manager.saves == 0)
+    }
+
+    @Test func looksUpOnlyProtectedServersBeforeConnecting() async throws {
+        let lost = FakeClient(isWorking: true, isFull: true, names: ["nowhere.invalid"])
+        var known = lost
+        known.isKnown = true
+        let manager = FakeManager()
+        try await tunnel(manager).prepare(client: lost)
+        try await tunnel(manager, keep: true).protect(client: lost)
+        #expect(manager.saves == 0 && manager.protocolConfiguration?.includeAllNetworks == false)
+        try await tunnel(manager, keep: true).protect(client: known)
+        #expect(manager.protocolConfiguration?.includeAllNetworks == true)
+        try await tunnel(manager, keep: true).prepare(client: known)
+        await #expect(throws: TunnelError.serverNotFound) { try await tunnel(manager, keep: true).prepare(client: lost) }
     }
 
     @Test func removesTheServerAfterItsConfig() async throws {

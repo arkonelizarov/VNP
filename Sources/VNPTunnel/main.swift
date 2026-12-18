@@ -23,6 +23,14 @@ final class ConfigService: NSObject, NSXPCListenerDelegate, ConfigServiceProtoco
         do { reply(try ConfigStore.standard().load(id: id).routesAllTraffic, nil) } catch { reply(false, error.localizedDescription) }
     }
 
+    func hosts(id: String, reply: @escaping @Sendable ([String], String?) -> Void) {
+        do { reply(try ConfigStore.standard().load(id: id).hosts, nil) } catch { reply([], error.localizedDescription) }
+    }
+
+    func remember(_ addresses: [String: String], id: String, reply: @escaping @Sendable (Bool, String?) -> Void) {
+        do { reply(try ConfigStore.standard().remember(addresses, id: id), nil) } catch { reply(false, error.localizedDescription) }
+    }
+
     private func failure(_ action: () throws -> Void) -> String? {
         do { try action() } catch { return error.localizedDescription }
         return nil

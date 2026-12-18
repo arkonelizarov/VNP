@@ -11,22 +11,48 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         if level == .error { log.error("\(message, privacy: .private)") } else { log.debug("\(message, privacy: .private)") }
     }
 
+    private let queue = DispatchQueue(label: "VNP.start")
+    private var isStopped = false
+
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
-        let configuration: TunnelConfiguration
+        adapter.claimInterface()
         do {
             guard let id = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration?["id"] as? String else {
                 throw TunnelError("The VPN profile has no config.")
             }
-            let config = try ConfigStore.standard().load(id: id)
-            configuration = try TunnelConfiguration(fromWgQuickConfig: config.renderedForWireGuardKit)
+            let store = try ConfigStore.standard(), config = try store.load(id: id)
+            guard config.routesAllTraffic, !config.hosts.isEmpty else { return start(config, completionHandler) }
+            // macOS may block lookups right now, so the last known address will do. It is never
+            // used for other servers: nothing blocks their lookup, and the server may have moved.
+            let isKnown = try store.remember([:], id: id)
+            ServerLookup.find(config.hosts, within: isKnown ? 2 : 10) { [self] found in
+                queue.async { [self] in
+                    guard !isStopped else { return completionHandler(TunnelError("Stopped.")) }
+                    do {
+                        guard try store.remember(found, id: id) else { throw TunnelError.serverNotFound }
+                        start(config.reaching(try store.addresses(id: id)), completionHandler)
+                    } catch {
+                        log.error("\(error.localizedDescription, privacy: .public)")
+                        completionHandler(error)
+                    }
+                }
+            }
         } catch {
+            log.error("Invalid config: \(error.localizedDescription, privacy: .public)")
+            completionHandler(error)
+        }
+    }
+
+    private func start(_ config: TunnelConfig, _ completionHandler: @escaping (Error?) -> Void) {
+        let configuration: TunnelConfiguration
+        do { configuration = try TunnelConfiguration(fromWgQuickConfig: config.renderedForWireGuardKit) } catch {
             log.error("Invalid config: \(error.localizedDescription, privacy: .public)")
             return completionHandler(error)
         }
         adapter.start(tunnelConfiguration: configuration) { [log] error in
             guard let error else { return completionHandler(nil) }
             let text = switch error {
-            case .dnsResolution: "Could not find the server. Check your internet connection."
+            case .dnsResolution: TunnelError.serverNotFound.localizedDescription
             case .setNetworkSettings(let reason): "macOS rejected the network settings: \(reason.localizedDescription)"
             case .startWireGuardBackend(let code): "WireGuard did not start (\(code))."
             case .cannotLocateTunnelFileDescriptor, .invalidState: "Could not open the tunnel."
@@ -37,7 +63,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        adapter.stop { _ in completionHandler() }
+        queue.async { [self] in
+            isStopped = true
+            adapter.stop { _ in completionHandler() }
+        }
     }
 
     /// The app asks for live counters and the last handshake.

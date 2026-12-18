@@ -179,7 +179,8 @@ final class AppModel: ObservableObject {
         selectedName = name
         // Not at launch, when nobody has seen the notice yet.
         if isPanelOpen { notice = nil }
-        run(name) { [tunnels] tunnel in
+        run(name) { [tunnels, client] tunnel in
+            try await tunnel.prepare(client: client)
             // macOS runs one VPN at a time and stops the other one itself.
             for other in tunnels where other.name != name { try await other.pauseAutoConnect() }
             try await tunnel.connect()

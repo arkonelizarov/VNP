@@ -28,6 +28,8 @@ public final class SystemTunnel {
         settings.serverAddress = config.endpoint ?? name
         settings.providerConfiguration = ["autoConnect": autoConnect, "id": id]
         settings.closeBypass(config.routesAllTraffic)
+        // It may connect as soon as it is saved. Without internet now, it is looked up when connecting.
+        if config.routesAllTraffic { _ = try? await client.lookUp(id: id) }
         let manager = NETunnelProviderManager()
         manager.protocolConfiguration = settings
         manager.localizedDescription = name
@@ -38,6 +40,13 @@ public final class SystemTunnel {
             throw error
         }
         return tunnel
+    }
+
+    /// Looks up a protected server while that is still possible: before another server is turned
+    /// off for it, and before macOS closes everything but the VPN.
+    public func prepare(client: some ConfigKeeping) async throws {
+        guard let id = configID, settings?.includeAllNetworks == true else { return }
+        guard try await client.lookUp(id: id) else { throw TunnelError.serverNotFound }
     }
 
     /// A server that is on stays on: macOS reconnects it after drops, sleep and restarts.
@@ -76,11 +85,13 @@ public final class SystemTunnel {
         try await manager.removeFromPreferences()
     }
 
-    /// Servers added before VNP 0.5 get the protection too. It works from the next connection on.
+    /// Servers added before VNP 0.5 get the protection too, once their address is known. It works
+    /// from the next connection on.
     public func protect(client: some ConfigKeeping) async throws {
         guard let id = configID, let settings else { return }
         let isFull = try await client.routesAllTraffic(id: id)
         guard settings.includeAllNetworks != isFull else { return }
+        if isFull { guard try await client.lookUp(id: id) else { return } }
         settings.closeBypass(isFull)
         try await save(onDemand: manager.isOnDemandEnabled)
     }
@@ -118,6 +129,14 @@ public final class SystemTunnel {
         try await manager.saveToPreferences()
         // A profile must be loaded again before it can be started.
         try await manager.loadFromPreferences()
+    }
+}
+
+private extension ConfigKeeping {
+    /// Says whether the server can be reached without another lookup, with a new or an earlier address.
+    func lookUp(id: String) async throws -> Bool {
+        let hosts = try await hosts(id: id)
+        return hosts.isEmpty ? true : try await remember(ServerLookup.find(hosts, within: 5), id: id)
     }
 }
 

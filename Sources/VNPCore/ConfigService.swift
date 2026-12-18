@@ -7,6 +7,10 @@ import Foundation
     func remove(id: String, reply: @escaping @Sendable (String?) -> Void)
     /// Says only yes or no: the config itself never leaves the extension.
     func routesAllTraffic(id: String, reply: @escaping @Sendable (Bool, String?) -> Void)
+    /// The server's names, if it has any. Its address is already in the VPN profile.
+    func hosts(id: String, reply: @escaping @Sendable ([String], String?) -> Void)
+    /// Keeps the addresses found for those names. Says whether every name has one now.
+    func remember(_ addresses: [String: String], id: String, reply: @escaping @Sendable (Bool, String?) -> Void)
 }
 
 /// Config files in the extension's own container, readable by root only.
@@ -23,10 +27,13 @@ public struct ConfigStore: Sendable {
     public func save(_ text: String, id: String) throws {
         let file = try file(id)
         // Never trust the caller: only a config that passes the strict parser is stored.
-        let config = try TunnelConfig(parsing: text).rendered
+        try write(Data(TunnelConfig(parsing: text).rendered.utf8), to: file)
+    }
+
+    private func write(_ data: Data, to file: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let temporary = folder.appending(path: UUID().uuidString + ".tmp")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: Data(config.utf8), attributes: [.posixPermissions: 0o600]) else {
+        guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
             throw TunnelError("Could not save the config.")
         }
         guard rename(temporary.path, file.path) == 0 else {
@@ -43,19 +50,37 @@ public struct ConfigStore: Sendable {
     }
 
     public func remove(id: String) throws {
-        let file = try file(id)
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
+        for file in try [file(id), file(id, "addresses")] where FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.removeItem(at: file)
+        }
     }
 
-    private func file(_ id: String) throws -> URL {
+    /// Where the server's names led the last time they could be looked up.
+    public func addresses(id: String) throws -> [String: String] {
+        guard let data = try? Data(contentsOf: file(id, "addresses")) else { return [:] }
+        return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
+    }
+
+    /// Only real addresses for names in this config are kept. Says whether every name has one now.
+    @discardableResult
+    public func remember(_ new: [String: String], id: String) throws -> Bool {
+        let hosts = try load(id: id).hosts, old = try addresses(id: id)
+        let all = old.merging(new.filter { TunnelConfig.isIP($0.value) }) { $1 }.filter { hosts.contains($0.key) }
+        if all != old { try write(JSONEncoder().encode(all), to: file(id, "addresses")) }
+        return all.count == hosts.count
+    }
+
+    private func file(_ id: String, _ kind: String = "conf") throws -> URL {
         guard let uuid = UUID(uuidString: id) else { throw TunnelError("Invalid config ID.") }
-        return folder.appending(path: uuid.uuidString + ".conf")
+        return folder.appending(path: uuid.uuidString + "." + kind)
     }
 }
 
 public protocol ConfigKeeping: Sendable {
     func remove(id: String) async throws
     func routesAllTraffic(id: String) async throws -> Bool
+    func hosts(id: String) async throws -> [String]
+    func remember(_ addresses: [String: String], id: String) async throws -> Bool
 }
 
 /// The app's side of the connection to the system extension.
@@ -84,6 +109,14 @@ public struct ConfigClient: ConfigKeeping {
 
     public func routesAllTraffic(id: String) async throws -> Bool {
         try await call { $0.routesAllTraffic(id: id, reply: $1) }
+    }
+
+    public func hosts(id: String) async throws -> [String] {
+        try await call { $0.hosts(id: id, reply: $1) }
+    }
+
+    public func remember(_ addresses: [String: String], id: String) async throws -> Bool {
+        try await call { $0.remember(addresses, id: id, reply: $1) }
     }
 
     private func call<Answer: Sendable>(

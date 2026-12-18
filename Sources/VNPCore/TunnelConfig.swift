@@ -122,6 +122,28 @@ public struct TunnelConfig: Equatable, Sendable {
         peers.first?.first { $0.key == "Endpoint" }?.value
     }
 
+    /// The servers given by name: their addresses must be looked up before connecting.
+    public var hosts: [String] {
+        var seen = Set<String>()
+        return peers.joined().filter { $0.key == "Endpoint" }.compactMap { Self.host($0.value) }
+            .filter { !Self.isIP($0) && seen.insert($0).inserted }
+    }
+
+    /// The same config with known addresses in place of names.
+    public func reaching(_ addresses: [String: String]) -> TunnelConfig {
+        var copy = self
+        copy.peers = peers.map { $0.map { entry in
+            guard entry.key == "Endpoint", let host = Self.host(entry.value), let address = addresses[host], Self.isIP(address) else { return entry }
+            return (entry.key, (Self.isIPv6(address) ? "[\(address)]" : address) + entry.value.dropFirst(host.count))
+        } }
+        return copy
+    }
+
+    /// Nil for an IPv6 address in brackets, which needs no lookup.
+    private static func host(_ endpoint: String) -> String? {
+        endpoint.hasPrefix("[") ? nil : endpoint.lastIndex(of: ":").map { String(endpoint[..<$0]) }
+    }
+
     /// True when the server carries all internet traffic, not just some addresses. Written as one
     /// route or as its two halves. Only IPv4 counts: closing everything else off for a server
     /// that carries just IPv6 would cut the Mac off from most of the internet.
@@ -179,7 +201,7 @@ public struct TunnelConfig: Equatable, Sendable {
 
     private static func isIPv4(_ value: String) -> Bool { var a = in_addr(); return inet_pton(AF_INET, value, &a) == 1 }
     private static func isIPv6(_ value: String) -> Bool { var a = in6_addr(); return inet_pton(AF_INET6, value, &a) == 1 }
-    private static func isIP(_ value: String) -> Bool { isIPv4(value) || isIPv6(value) }
+    static func isIP(_ value: String) -> Bool { isIPv4(value) || isIPv6(value) }
 
     private static func isCIDR(_ value: String) -> Bool {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
