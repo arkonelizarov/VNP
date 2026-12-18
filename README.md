@@ -14,6 +14,8 @@ Give it your config file, and it keeps you connected.
 
 </div>
 
+VNP is a free, open-source VPN client for the Mac. It lives in the menu bar and works with WireGuard `.conf` files.
+
 ## What it does
 
 - **Import.** Add your `.conf` file.
@@ -32,6 +34,17 @@ That's all. One small window in the menu bar, and no other settings.
 You only do this once. VNP needs a Mac with Apple silicon and macOS 14 or later.
 
 To remove VNP, right-click each server in VNP and delete it, then move VNP to the Trash. Your configs and keys go with the servers; only VNP's settings stay on the Mac.
+
+## Questions
+
+**Do I need a VPN already?**
+Yes. You need a `.conf` file from your VPN provider, your company or your own server. VNP is the app, not the server.
+
+**What does it cost?**
+Nothing. There is no trial, no subscription and no account.
+
+**What does it send?**
+Your VPN traffic goes to your server. VNP also asks GitHub for new versions, unless you turn auto-update off. It has no ads and no tracking.
 
 ---
 
