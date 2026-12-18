@@ -141,8 +141,18 @@ final class AppModel: ObservableObject {
             } catch { notice = Notice(server: tunnel.name, text: error.localizedDescription) }
         }
         publish()
-        // macOS keeps the tunnel up by itself; this covers a server disconnected before the last quit.
-        if active == nil, pending == nil, let tunnel = tunnels.first(where: \.isAutoConnect) { connect(tunnel.name) }
+        // macOS keeps the tunnel up by itself, but not always after an update: for a moment it does not
+        // know the new extension yet, refuses to connect and does not try again. Its status may also
+        // be out of date then, so a server that seems to be on is looked at again.
+        await Retry.run { [weak self] in self?.serverToTurnOn != nil } action: { [weak self] in
+            if let self, let name = self.serverToTurnOn { self.connect(name) }
+        }
+    }
+
+    /// A server that should be on, while none is and nobody is changing that.
+    private var serverToTurnOn: String? {
+        guard pending == nil, tunnels.allSatisfy({ [.disconnected, .invalid].contains($0.status) }) else { return nil }
+        return tunnels.first(where: \.isAutoConnect)?.name
     }
 
     private func reload() async {

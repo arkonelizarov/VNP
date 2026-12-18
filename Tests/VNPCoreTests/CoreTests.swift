@@ -426,6 +426,21 @@ private struct FakeClient: ConfigKeeping {
         await #expect(throws: TunnelError.self) { try await Data(answer(11), limit: 10) }
     }
 
+    @Test @MainActor func triesAgainOnlyWhileItIsNeeded() async {
+        let pauses = [Duration](repeating: .milliseconds(1), count: 4)
+        var tries = 0
+        await Retry.run(pauses: pauses, isNeeded: { tries < 2 }, action: { tries += 1 })
+        #expect(tries == 2)
+        // It seemed fine at first: an old status, for example.
+        var looks = 0
+        tries = 0
+        await Retry.run(pauses: pauses, isNeeded: { looks += 1; return looks == 3 }, action: { tries += 1 })
+        #expect(tries == 1 && looks == 5)
+        tries = 0
+        await Retry.run(pauses: pauses, isNeeded: { true }, action: { tries += 1 })
+        #expect(tries == 5)
+    }
+
     @Test func updatesOnlyWhileNobodyUsesTheWindow() {
         #expect(Idle.mayRestart(isWindowOpen: false, untouched: 0, isAsking: false))
         #expect(!Idle.mayRestart(isWindowOpen: true, untouched: 299, isAsking: false))
