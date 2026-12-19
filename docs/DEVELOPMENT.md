@@ -21,8 +21,72 @@ Leave `VNP_UPDATE_REPOSITORY` out to build without updates.
 | Command | What it does |
 | --- | --- |
 | `scripts/build.sh --install` | Builds VNP and copies it to Applications. Xcode registers your Mac with your developer account. |
-| `scripts/build.sh --test` | Runs the tests. |
+| `scripts/build.sh --test` | Runs the tests. With `TEST_RUNNER_VNP_ROUNDS=100` before it, those with random data run 100 times longer. `TEST_RUNNER_VNP_SEED=…` repeats a run that failed. |
 | `scripts/build.sh --release` | Makes `build/VNP.zip`, signed and notarized, for any Mac. |
+
+## Architecture
+
+VNP is an app in the menu bar and a system extension. macOS itself does the rest.
+
+```mermaid
+flowchart LR
+    Person --> App["VNP.app<br>the person's own rights"]
+    App -- "configs, over XPC" --> Extension["Network extension<br>root, in a sandbox"]
+    App -- "VPN profiles, on and off" --> macOS
+    macOS -- "starts for each connection" --> Extension
+    Extension -- WireGuard --> Server["VPN server"]
+    App -- "new releases" --> GitHub
+```
+
+**Parts.** The app and the extension know the core, and the core knows neither. WireGuard's Swift side uses the core too, to pick the right tunnel interface.
+
+| Part | What it does |
+| --- | --- |
+| `Sources/VNP` | The icon, the window, installing the extension and updates |
+| `Sources/VNPTunnel` | The extension: keeps the configs and runs the tunnel |
+| `Sources/VNPCore` | Everything that can be decided and tested without a window: configs, profiles, checks of a download |
+| `Vendor/WireGuard` | WireGuard's engine in Go and its Swift side. Only the extension uses it |
+
+**Processes.** The person or macOS at login starts the app. If it ends, the VPN goes on. macOS starts the extension, and starts it again
+for the next connection if it ends. On-demand rules of the profile then reconnect a server that is on. The app has no root rights and asks the
+extension for five things only: save or delete a config, whether it carries all traffic, its server names, and to remember their addresses.
+While its window is open, it also asks the running tunnel, through macOS, for the amount of traffic and the last handshake.
+
+**Data.**
+
+| What | Where | Who reads it |
+| --- | --- | --- |
+| Configs with keys, `<UUID>.conf` in wg-quick format | `Configs` in the extension's container, folder 0700, files 0600, owned by root | The extension |
+| Last known addresses, `<UUID>.addresses` in JSON | The same folder | The extension |
+| VPN profiles: name, server address, UUID, whether it is on | macOS | The app, macOS |
+| The chosen server, Auto-update, whether Auto-launch was set | The app's settings (`UserDefaults`) | The app |
+
+A file is written aside and then put in place, so a failure leaves the old one. The configs are not copied to another Mac: add them there again.
+
+**Network.** The app asks `api.github.com` for the latest release, downloads it from GitHub, and looks up server names before connecting. The
+extension looks them up too and talks to the VPN server. Nothing else.
+
+**From start to end.** The app opens, turns Auto-launch on the first time, installs its extension and loads the profiles. If a server should be on
+and is not, it connects. Turning a server on checks its protection, looks it up, turns the others off and lets macOS start the tunnel.
+The extension reads the config by its UUID and hands it to WireGuard. Quitting the app changes nothing about the VPN.
+
+**Where data from others is checked.**
+
+| From | Checked in |
+| --- | --- |
+| A config: a file, the clipboard or the app's call to the extension | `TunnelConfig.swift`, on both sides |
+| Another program that calls the extension or poses as it | `ConfigClient.requirement` in `ConfigService.swift`: macOS checks the signature on both sides, and the app sends only an empty greeting before the first signed answer |
+| GitHub's answer | `Release.swift` |
+| The download | `Unpack.swift`, then `Signature.swift` and the version, twice |
+| Answers to name lookups | `ConfigStore.remember`: only real addresses of this config's own names |
+
+**Decisions that are hard to undo.**
+
+- A system extension and not an app extension: only that can be given to people outside the App Store with Developer ID. The price is one approval in System Settings.
+- The extension keeps the configs, not the keychain: it runs as root and cannot read the person's keychain.
+- WireGuard's own engine in Go and not a new one: it is proven, and cryptography is not ours to write.
+- macOS routes, blocks and reconnects (`includeAllNetworks`, on-demand rules), not VNP: this also holds while VNP is closed or has crashed.
+- The name of the XPC service has the build number in it: during an update the old extension may still hold the old name.
 
 ## How it works
 

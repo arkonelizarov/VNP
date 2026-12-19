@@ -5,6 +5,7 @@ public enum ConfigError: LocalizedError, Equatable {
     case binary
     case unknownKey(String, line: Int)
     case badValue(String, line: Int)
+    case repeated(String, line: Int)
     case badLine(Int)
     case missing(String)
     case tooLarge
@@ -15,6 +16,7 @@ public enum ConfigError: LocalizedError, Equatable {
         case .binary: "This does not look like a WireGuard text config."
         case .unknownKey(let key, let line): "Line \(line): unknown setting “\(key)”."
         case .badValue(let key, let line): "Line \(line): invalid value for “\(key)”."
+        case .repeated(let key, let line): "Line \(line): “\(key)” is there twice."
         case .badLine(let line): "Line \(line): could not be read."
         case .missing(let what): "The config is missing “\(what)”."
         case .tooLarge: "The config is too large."
@@ -54,6 +56,8 @@ public struct TunnelConfig: Equatable, Sendable {
     private static let interfaceKeys = ["PrivateKey", "ListenPort", "FwMark", "Address", "DNS", "MTU", "Table"]
     private static let peerKeys = ["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"]
     private static let listKeys = ["Address", "AllowedIPs", "DNS"]
+    /// WireGuardKit refuses these a second time. Better to say so now than when connecting.
+    private static let singleKeys = ["PrivateKey", "ListenPort", "MTU", "PublicKey", "PresharedKey", "Endpoint", "PersistentKeepalive"]
     private static let scriptKeys = ["preup", "postup", "predown", "postdown"]
     private static let amneziaKeys: Set<String> = [
         "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
@@ -72,6 +76,7 @@ public struct TunnelConfig: Equatable, Sendable {
 
         enum Section { case none, interface, peer }
         var section = Section.none
+        var publicKeys = Set<String>()
 
         for (index, raw) in text.components(separatedBy: "\n").enumerated() {
             let number = index + 1
@@ -111,6 +116,12 @@ public struct TunnelConfig: Equatable, Sendable {
             // Some generators leave optional keys blank.
             if value.isEmpty, ["DNS", "PresharedKey", "MTU", "AllowedIPs"].contains(name) { continue }
             guard Self.isValid(value, for: name) else { throw ConfigError.badValue(name, line: number) }
+            let entries = section == .interface ? interface : peers[peers.count - 1]
+            if Self.singleKeys.contains(name), entries.contains(where: { $0.key == name }) { throw ConfigError.repeated(name, line: number) }
+            // Nor does it take two servers with the same key.
+            if name == "PublicKey", !publicKeys.insert(value).inserted {
+                throw ConfigError.repeated(name, line: number)
+            }
             // WireGuardKit splits lists at commas only. With spaces, several DNS servers would become one wrong name.
             // Configs saved by earlier versions are read through here too, so they are put right as well.
             if Self.listKeys.contains(name) { value = Self.list(value).joined(separator: ", ") }
@@ -133,12 +144,15 @@ public struct TunnelConfig: Equatable, Sendable {
         guard rendered.utf8.count <= Self.maxSize else { throw ConfigError.tooLarge }
     }
 
-    public var rendered: String { render(interface) }
+    public var rendered: String { Self.render(interface, peers) }
 
-    /// WireGuardKit rejects the keys that only make sense to wg-quick.
-    public var renderedForWireGuardKit: String { render(interface.filter { !["Table", "FwMark"].contains($0.key) }) }
+    /// WireGuardKit rejects the keys that only make sense to wg-quick, and "off" where nothing says the same.
+    public var renderedForWireGuardKit: String {
+        Self.render(interface.filter { !["Table", "FwMark"].contains($0.key) },
+                    peers.map { $0.filter { $0.key != "PersistentKeepalive" || $0.value != "off" } })
+    }
 
-    private func render(_ interface: [Entry]) -> String {
+    private static func render(_ interface: [Entry], _ peers: [[Entry]]) -> String {
         func block(_ title: String, _ entries: [Entry]) -> String {
             "[\(title)]\n" + entries.map { "\($0.key) = \($0.value)\n" }.joined()
         }
@@ -219,7 +233,8 @@ public struct TunnelConfig: Equatable, Sendable {
     private static func isValid(_ value: String, for key: String) -> Bool {
         switch key {
         case "PrivateKey", "PublicKey", "PresharedKey":
-            return value.utf8.count == 44 && Data(base64Encoded: value)?.count == 32
+            // Written back, it must be the same: WireGuard refuses a key with stray bits at its end.
+            return Data(base64Encoded: value).map { $0.count == 32 && $0.base64EncodedString() == value } == true
         case "Address", "AllowedIPs":
             let items = list(value)
             return !items.isEmpty && items.allSatisfy(isCIDR)
@@ -235,7 +250,8 @@ public struct TunnelConfig: Equatable, Sendable {
             guard let colon = value.lastIndex(of: ":"),
                   number(String(value[value.index(after: colon)...]), in: 1...65535) else { return false }
             let host = String(value[..<colon])
-            if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) }
+            // As in `isCIDR`, an address with an interface is none for WireGuard.
+            if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) && !host.contains("%") }
             return isHost(host)
         default: return false
         }
