@@ -116,6 +116,35 @@ import Testing
         #expect(Unpack.app(named: "VNP.app", in: folder.appending(path: "real")) != nil)
     }
 
+    /// It once hung now and then although the tool had long been stopped, and then VNP looked for no more updates.
+    @Test func alwaysComesBackAfterStopping() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        // Nobody ever writes to this pipe, so every try has to be stopped.
+        let pipe = folder.appending(path: "Never.zip")
+        #expect(mkfifo(pipe.path, 0o600) == 0)
+        let (stopped, continuation) = AsyncStream<Bool>.makeStream()
+        // One thread stays free, so that the test can end even if all others hang.
+        let lanes = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount - 1)), tries = 400 / lanes
+        for lane in 0..<lanes {
+            Task.detached { [folder] in
+                for number in 0..<tries {
+                    do { try await Unpack.zip(pipe, to: folder.appending(path: "\(lane)-\(number)"), maxSize: 1000, timeout: .milliseconds(1)) } catch {
+                        continuation.yield(error as? Unpack.Failure == .tooSlow)
+                    }
+                }
+            }
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 90) { continuation.finish() }
+        var count = 0
+        for await isRight in stopped {
+            #expect(isRight)
+            count += 1
+            if count == lanes * tries { break }
+        }
+        #expect(count == lanes * tries)
+    }
+
     @Test func reportsWhyNothingCame() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [FakeInternet.self]

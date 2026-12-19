@@ -25,7 +25,8 @@ public enum Unpack {
             // Nothing may be written any more once the caller removes the folder.
             if unzip.isRunning {
                 kill(unzip.processIdentifier, SIGKILL)
-                unzip.waitUntilExit()
+                // Not `waitUntilExit`: after an `await` this may be another thread, and there it can wait for ever.
+                for _ in 0..<500 where unzip.isRunning { usleep(10_000) }
             }
         }
         let end = ContinuousClock.now + timeout

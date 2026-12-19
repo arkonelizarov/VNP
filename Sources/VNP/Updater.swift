@@ -67,7 +67,7 @@ final class Updater {
                 try await Update.whenUnused(isEnabled: isEnabled, mayRestart: mayRestart) {
                     try await self.verify(app, version: release.version)
                 } install: {
-                    try self.install(app)
+                    try self.install(app, downloadedTo: folder)
                 }
                 onNote(nil)
                 return
@@ -126,7 +126,7 @@ final class Updater {
 
     /// Swaps the app in place and opens the new copy quietly, once this one is gone. The new copy
     /// then updates the network extension.
-    private func install(_ app: URL) throws {
+    private func install(_ app: URL, downloadedTo folder: URL) throws {
         let installed = Bundle.main.bundleURL
         try Update.replace(installed, with: app)
         let reopen = Process()
@@ -134,7 +134,7 @@ final class Updater {
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
         try reopen.run()
         // Quitting skips the usual cleanup.
-        try? FileManager.default.removeItem(at: app.deletingLastPathComponent())
+        try? FileManager.default.removeItem(at: folder)
         NSApp.terminate(nil)
     }
 }
