@@ -51,6 +51,14 @@ public class WireGuardAdapter {
     /// Log handler closure.
     private let logHandler: LogHandler
 
+    /// VNP: what the engine's logger points to. It is not the adapter itself: the engine could then hold
+    /// the last reference to it and wait for its own log message to end.
+    private final class LogSink {
+        let handler: LogHandler
+        init(_ handler: @escaping LogHandler) { self.handler = handler }
+    }
+    private let logSink: LogSink
+
     /// Private queue used to synchronize access to `WireGuardAdapter` members.
     private let workQueue = DispatchQueue(label: "WireGuardAdapterWorkQueue")
 
@@ -125,6 +133,7 @@ public class WireGuardAdapter {
     public init(with packetTunnelProvider: NEPacketTunnelProvider, logHandler: @escaping LogHandler) {
         self.packetTunnelProvider = packetTunnelProvider
         self.logHandler = logHandler
+        logSink = LogSink(logHandler)
 
         setupLogHandler()
     }
@@ -132,7 +141,8 @@ public class WireGuardAdapter {
     deinit {
         // Force remove logger to make sure that no further calls to the instance of this class
         // can happen after deallocation.
-        wgSetLogger(nil, nil)
+        // VNP: only its own. Another connection may have set one since.
+        wgRemoveLogger(Unmanaged.passUnretained(logSink).toOpaque())
 
         // Cancel network monitor
         networkMonitor?.cancel()
@@ -284,17 +294,16 @@ public class WireGuardAdapter {
 
     /// Setup WireGuard log handler.
     private func setupLogHandler() {
-        let context = Unmanaged.passUnretained(self).toOpaque()
+        let context = Unmanaged.passUnretained(logSink).toOpaque()
         wgSetLogger(context) { context, logLevel, message in
             guard let context = context, let message = message else { return }
 
-            let unretainedSelf = Unmanaged<WireGuardAdapter>.fromOpaque(context)
-                .takeUnretainedValue()
+            let sink = Unmanaged<LogSink>.fromOpaque(context).takeUnretainedValue()
 
             let swiftString = String(cString: message).trimmingCharacters(in: .newlines)
             let tunnelLogLevel = WireGuardLogLevel(rawValue: logLevel) ?? .verbose
 
-            unretainedSelf.logHandler(tunnelLogLevel, swiftString)
+            sink.handler(tunnelLogLevel, swiftString)
         }
     }
 

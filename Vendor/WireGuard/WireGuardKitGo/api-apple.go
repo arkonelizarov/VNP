@@ -34,6 +34,17 @@ import (
 var loggerFunc unsafe.Pointer
 var loggerCtx unsafe.Pointer
 
+// VNP: held during each call, so that once a logger is replaced or removed, nothing uses it any more.
+var loggerLock sync.RWMutex
+
+func callLogger(level C.int, message *C.char) {
+	loggerLock.RLock()
+	defer loggerLock.RUnlock()
+	if uintptr(loggerFunc) != 0 {
+		C.callLogger(loggerFunc, loggerCtx, level, message)
+	}
+}
+
 type CLogger int
 
 func cstring(s string) *C.char {
@@ -46,10 +57,7 @@ func cstring(s string) *C.char {
 }
 
 func (l CLogger) Printf(format string, args ...interface{}) {
-	if uintptr(loggerFunc) == 0 {
-		return
-	}
-	C.callLogger(loggerFunc, loggerCtx, C.int(l), cstring(fmt.Sprintf(format, args...)))
+	callLogger(C.int(l), cstring(fmt.Sprintf(format, args...)))
 }
 
 type tunnelHandle struct {
@@ -79,9 +87,7 @@ func init() {
 			case <-signals:
 				n := runtime.Stack(buf, true)
 				buf[n] = 0
-				if uintptr(loggerFunc) != 0 {
-					C.callLogger(loggerFunc, loggerCtx, 0, (*C.char)(unsafe.Pointer(&buf[0])))
-				}
+				callLogger(0, (*C.char)(unsafe.Pointer(&buf[0])))
 			}
 		}
 	}()
@@ -89,8 +95,22 @@ func init() {
 
 //export wgSetLogger
 func wgSetLogger(context, loggerFn uintptr) {
+	loggerLock.Lock()
+	defer loggerLock.Unlock()
 	loggerCtx = unsafe.Pointer(context)
 	loggerFunc = unsafe.Pointer(loggerFn)
+}
+
+// VNP: removes a connection's logger, unless another connection has set its own since.
+//
+//export wgRemoveLogger
+func wgRemoveLogger(context uintptr) {
+	loggerLock.Lock()
+	defer loggerLock.Unlock()
+	if loggerCtx == unsafe.Pointer(context) {
+		loggerCtx = nil
+		loggerFunc = nil
+	}
 }
 
 //export wgTurnOn
@@ -113,8 +133,8 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 	}
 	tun, err := tun.CreateTUNFromFile(os.NewFile(uintptr(dupTunFd), "/dev/tun"), 0)
 	if err != nil {
+		// VNP: dupTunFd is already closed here. Closing it again could close someone else's file.
 		logger.Errorf("Unable to create new tun device from fd: %v", err)
-		unix.Close(dupTunFd)
 		return -1
 	}
 	logger.Verbosef("Attaching to interface")
@@ -123,7 +143,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 	err = dev.IpcSet(C.GoString(settings))
 	if err != nil {
 		logger.Errorf("Unable to set IPC settings: %v", err)
-		unix.Close(dupTunFd)
+		dev.Close() // VNP: it owns dupTunFd and has started its own work.
 		return -1
 	}
 
@@ -139,7 +159,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 		}
 	}
 	if i == math.MaxInt32 {
-		unix.Close(dupTunFd)
+		dev.Close()
 		return -1
 	}
 	tunnelHandles[i] = tunnelHandle{dev, logger}

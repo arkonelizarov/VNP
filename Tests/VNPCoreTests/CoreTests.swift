@@ -2,6 +2,7 @@ import Foundation
 @preconcurrency import NetworkExtension
 import Testing
 @testable import VNPCore
+@testable import WireGuardConfig
 
 private let key = Data(repeating: 7, count: 32).base64EncodedString()
 
@@ -51,8 +52,59 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(throws: ConfigError.self) { try TunnelConfig(parsing: conf(endpoint: "vpn.example.com")) }
     }
 
+    @Test func rejectsAddressesWithAnInterface() {
+        #expect(throws: ConfigError.self) { try TunnelConfig(parsing: conf(peer: "AllowedIPs = fe80::1%en0/64")) }
+        #expect(throws: ConfigError.self) { try TunnelConfig(parsing: conf(interface: "Address = fe80::1%lo0")) }
+    }
+
+    @Test func acceptsOnlySensibleSizes() throws {
+        let peer = "\n[Peer]\nPublicKey = \(key)\nEndpoint = 203.0.113.1:1\n"
+        let full = conf() + String(repeating: peer, count: TunnelConfig.maxPeers - 1)
+        #expect(try TunnelConfig(parsing: full).endpoints.count == TunnelConfig.maxPeers)
+        #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: full + peer) }
+        #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: conf() + String(repeating: "#", count: TunnelConfig.maxSize)) }
+        // Small enough as it is, but not with the commas that it is saved with.
+        let routes = "AllowedIPs =" + String(repeating: " 1.1.1.1", count: TunnelConfig.maxSize / 9)
+        #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: conf(peer: routes)) }
+    }
+
+    @Test func readsOnlySensibleFiles() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".conf")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(conf().utf8).write(to: file)
+        #expect(try TunnelConfig.text(of: file) == conf())
+        try Data(count: TunnelConfig.maxSize + 1).write(to: file)
+        #expect(throws: ConfigError.tooLarge) { try TunnelConfig.text(of: file) }
+        try Data([0xFF, 0xFE]).write(to: file)
+        #expect(throws: ConfigError.binary) { try TunnelConfig.text(of: file) }
+        #expect(throws: ConfigError.binary) { try TunnelConfig.text(of: FileManager.default.temporaryDirectory) }
+    }
+
     @Test func acceptsIPv6Endpoint() throws {
         #expect(try TunnelConfig(parsing: conf(endpoint: "[2001:db8::1]:51820")).endpoint == "[2001:db8::1]:51820")
+    }
+}
+
+/// What WireGuard really gets, and not only what VNP writes.
+@Suite struct WireGuardKitTests {
+    @Test(arguments: ["1.1.1.1 8.8.8.8 home.example", "1.1.1.1,8.8.8.8,home.example", "1.1.1.1\t8.8.8.8 ,, home.example", "1.1.1.1 8.8.8.8\nDNS = home.example"])
+    func understandsListsHoweverTheyAreWritten(_ dns: String) throws {
+        let text = """
+        [Interface]
+        PrivateKey = \(key)
+        Address = 10.0.0.2/32 fd00::2/128
+        DNS = \(dns)
+
+        [Peer]
+        PublicKey = \(key)
+        AllowedIPs = 0.0.0.0/0 ::/0
+        Endpoint = vpn.example.com:51820
+        """
+        let result = try TunnelConfiguration(fromWgQuickConfig: TunnelConfig(parsing: text).renderedForWireGuardKit)
+        #expect(result.interface.dns.map(\.stringRepresentation) == ["1.1.1.1", "8.8.8.8"])
+        #expect(result.interface.dnsSearch == ["home.example"])
+        #expect(result.interface.addresses.map(\.stringRepresentation) == ["10.0.0.2/32", "fd00::2/128"])
+        #expect(result.peers.map { $0.allowedIPs.map(\.stringRepresentation) } == [["0.0.0.0/0", "::/0"]])
     }
 }
 
@@ -207,6 +259,15 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    @Test func putsConfigsOfEarlierVersionsRight() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        try conf(interface: "DNS = 8.8.8.8 9.9.9.9").write(to: folder.appending(path: id + ".conf"), atomically: true, encoding: .utf8)
+        #expect(try ConfigStore(folder: folder).load(id: id).renderedForWireGuardKit.contains("DNS = 8.8.8.8, 9.9.9.9\n"))
+    }
+
     @Test func rejectsPathsAndBadConfigs() {
         let store = ConfigStore(folder: folder)
         #expect(throws: TunnelError.self) { try store.save(conf(), id: "../x") }
@@ -330,6 +391,17 @@ private struct FakeClient: ConfigKeeping {
         #expect(old.isOnDemandEnabled && old.saves == 0 && new.saves == 0 && !new.isOnDemandEnabled)
     }
 
+    @Test func forgetsTheOldKeyOnlyOnceItIsDeleted() async throws {
+        let manager = FakeManager(), tunnel = tunnel(manager), old = Data([1])
+        manager.protocolConfiguration?.passwordReference = old
+        await #expect(throws: TunnelError.self) { try await tunnel.finishMigration { _ in throw TunnelError("The keychain is locked.") } }
+        #expect(manager.protocolConfiguration?.passwordReference == old && manager.saves == 0)
+        var deleted: [Data] = []
+        try await tunnel.finishMigration { deleted.append($0) }
+        try await tunnel.finishMigration { deleted.append($0) }
+        #expect(deleted == [old] && manager.protocolConfiguration?.passwordReference == nil && manager.saves == 1)
+    }
+
     @Test func removesTheServerAfterItsConfig() async throws {
         let manager = FakeManager()
         try await tunnel(manager).remove(client: FakeClient(isWorking: true))
@@ -413,6 +485,32 @@ private struct FakeClient: ConfigKeeping {
         #expect(throws: TunnelError.self) { try release(url: "http://example.com/VNP.zip") }
         for size in [0, -1, Release.maxSize + 1] { #expect(throws: TunnelError.self) { try release(size: size) } }
         #expect(throws: (any Error).self) { try Release(json: Data("<html>".utf8)) }
+    }
+
+    @Test func unpacksOnlyWithinItsLimits() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appending(path: "Some.app"), zip = folder.appending(path: "Some.zip")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data(count: 3_000_000).write(to: source.appending(path: "big"))
+        let pack = Process()
+        pack.executableURL = URL(filePath: "/usr/bin/ditto")
+        pack.arguments = ["-c", "-k", "--keepParent", source.path, zip.path]
+        try pack.run()
+        pack.waitUntilExit()
+        // The archive itself is tiny: only its contents are large.
+        #expect(try #require(zip.resourceValues(forKeys: [.fileSizeKey]).fileSize) < 100_000)
+        try await Unpack.zip(zip, to: folder.appending(path: "good"), maxSize: 3_000_000)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "good/Some.app/big").path))
+        await #expect(throws: Unpack.Failure.tooLarge) { try await Unpack.zip(zip, to: folder.appending(path: "large"), maxSize: 2_999_999) }
+        try Data("no zip".utf8).write(to: zip)
+        await #expect(throws: Unpack.Failure.damaged) { try await Unpack.zip(zip, to: folder.appending(path: "bad"), maxSize: 3_000_000) }
+        // Nobody ever writes to this pipe, so reading it never ends by itself.
+        let pipe = folder.appending(path: "Never.zip")
+        #expect(mkfifo(pipe.path, 0o600) == 0)
+        await #expect(throws: Unpack.Failure.tooSlow) {
+            try await Unpack.zip(pipe, to: folder.appending(path: "slow"), maxSize: 3_000_000, timeout: .milliseconds(200))
+        }
     }
 
     @Test func stopsReadingAnAnswerThatIsTooLong() async throws {

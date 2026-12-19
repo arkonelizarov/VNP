@@ -34,12 +34,13 @@ VNP uses the VPN support built into macOS (Network Extension) and WireGuard's ow
   too, so VNP looks the server up before connecting and remembers its last address. If the address changes while the server is
   on, turning it off and on finds the new one.
 - `PreUp`, `PostUp`, `PreDown` and `PostDown` scripts are never run.
+- A config opened with VNP from Finder is added only after a question. One chosen in VNP itself is added at once.
 - AmneziaWG configs are not supported.
 
 ## Updates
 
 A minute after it opens, then every hour, and whenever auto-update is turned on, VNP asks GitHub for the latest release of
-`VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads `VNP.zip` and checks that the app is signed by the same team's
+`VNP_UPDATE_REPOSITORY`. If it is newer, VNP downloads `VNP.zip`, unpacks it within limits of size and time and checks that the app is signed by the same team's
 Developer ID, notarized by Apple and has the promised version. Anything else is ignored. VNP then waits until nothing is
 connecting and its window is closed or has not been touched for five minutes, checks the download again, swaps itself in
 place, reopens without a window and makes sure that the new copy runs. To ship an update, publish a release with a tag such as `v0.5.0` and attach the

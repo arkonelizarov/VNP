@@ -7,6 +7,7 @@ public enum ConfigError: LocalizedError, Equatable {
     case badValue(String, line: Int)
     case badLine(Int)
     case missing(String)
+    case tooLarge
 
     public var errorDescription: String? {
         switch self {
@@ -16,6 +17,7 @@ public enum ConfigError: LocalizedError, Equatable {
         case .badValue(let key, let line): "Line \(line): invalid value for “\(key)”."
         case .badLine(let line): "Line \(line): could not be read."
         case .missing(let what): "The config is missing “\(what)”."
+        case .tooLarge: "The config is too large."
         }
     }
 }
@@ -34,8 +36,24 @@ public struct TunnelConfig: Equatable, Sendable {
 
     public static func == (a: Self, b: Self) -> Bool { a.rendered == b.rendered }
 
+    /// Real configs take a few kilobytes, or some hundreds with the routes of whole countries.
+    static let maxSize = 1_000_000
+    static let maxPeers = 1000
+
+    /// Reads a config file without taking in more than a config may have.
+    public static func text(of file: URL) throws -> String {
+        guard try file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else { throw ConfigError.binary }
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() } // Only read, so nothing can be lost.
+        let data = try handle.read(upToCount: maxSize + 1) ?? Data()
+        guard data.count <= maxSize else { throw ConfigError.tooLarge }
+        guard let text = String(data: data, encoding: .utf8) else { throw ConfigError.binary }
+        return text
+    }
+
     private static let interfaceKeys = ["PrivateKey", "ListenPort", "FwMark", "Address", "DNS", "MTU", "Table"]
     private static let peerKeys = ["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"]
+    private static let listKeys = ["Address", "AllowedIPs", "DNS"]
     private static let scriptKeys = ["preup", "postup", "predown", "postdown"]
     private static let amneziaKeys: Set<String> = [
         "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4",
@@ -43,6 +61,7 @@ public struct TunnelConfig: Equatable, Sendable {
     ]
 
     public init(parsing source: String) throws {
+        guard source.utf8.count <= Self.maxSize else { throw ConfigError.tooLarge }
         let text = source
             .replacingOccurrences(of: "\u{FEFF}", with: "")
             .replacingOccurrences(of: "\r\n", with: "\n")
@@ -62,7 +81,10 @@ public struct TunnelConfig: Equatable, Sendable {
             if line.hasPrefix("[") {
                 switch line.lowercased() {
                 case "[interface]": section = .interface
-                case "[peer]": section = .peer; peers.append([])
+                case "[peer]":
+                    guard peers.count < Self.maxPeers else { throw ConfigError.tooLarge }
+                    section = .peer
+                    peers.append([])
                 default: throw ConfigError.badLine(number)
                 }
                 continue
@@ -70,7 +92,7 @@ public struct TunnelConfig: Equatable, Sendable {
 
             guard let equals = line.firstIndex(of: "=") else { throw ConfigError.badLine(number) }
             let key = line[..<equals].trimmingCharacters(in: .whitespaces)
-            let value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
             let lower = key.lowercased()
 
             if lower == "saveconfig" { continue }
@@ -89,6 +111,9 @@ public struct TunnelConfig: Equatable, Sendable {
             // Some generators leave optional keys blank.
             if value.isEmpty, ["DNS", "PresharedKey", "MTU", "AllowedIPs"].contains(name) { continue }
             guard Self.isValid(value, for: name) else { throw ConfigError.badValue(name, line: number) }
+            // WireGuardKit splits lists at commas only. With spaces, several DNS servers would become one wrong name.
+            // Configs saved by earlier versions are read through here too, so they are put right as well.
+            if Self.listKeys.contains(name) { value = Self.list(value).joined(separator: ", ") }
 
             if section == .interface {
                 interface.append((name, value))
@@ -104,6 +129,8 @@ public struct TunnelConfig: Equatable, Sendable {
         for key in ["PublicKey", "Endpoint"] where !peers.allSatisfy({ $0.contains { $0.key == key } }) {
             throw ConfigError.missing(key)
         }
+        // Commas make lists longer. What is saved must still be small enough to be read again.
+        guard rendered.utf8.count <= Self.maxSize else { throw ConfigError.tooLarge }
     }
 
     public var rendered: String { render(interface) }
@@ -121,6 +148,9 @@ public struct TunnelConfig: Equatable, Sendable {
     public var endpoint: String? {
         peers.first?.first { $0.key == "Endpoint" }?.value
     }
+
+    /// Where each peer is, for a person to look at.
+    public var endpoints: [String] { peers.joined().filter { $0.key == "Endpoint" }.map(\.value) }
 
     /// The servers given by name: their addresses must be looked up before connecting.
     public var hosts: [String] {
@@ -220,7 +250,8 @@ public struct TunnelConfig: Equatable, Sendable {
 
     private static func isCIDR(_ value: String) -> Bool {
         let parts = value.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard let ip = parts.first, parts.count <= 2, isIP(ip) else { return false }
+        // macOS would also read an address with an interface, such as fe80::1%en0.
+        guard let ip = parts.first, parts.count <= 2, isIP(ip), !ip.contains("%") else { return false }
         return parts.count == 1 || number(parts[1], in: 0...(isIPv4(ip) ? 32 : 128))
     }
 }

@@ -124,12 +124,18 @@ public final class SystemTunnel {
         try await save(onDemand: isAutoConnect)
     }
 
-    /// Deletes the old keychain copy once the new extension has connected with its own.
-    public func finishMigration() async throws {
-        guard configID != nil, let reference = settings?.passwordReference else { return }
-        settings?.passwordReference = nil
-        try await save(onDemand: manager.isOnDemandEnabled)
-        try TunnelKeychain.delete(reference: reference)
+    /// Deletes the old keychain copy once the new extension has connected with its own. The key goes
+    /// first: as long as the profile still points to it, a failure can be put right the next time.
+    public func finishMigration() async throws { try await finishMigration(delete: TunnelKeychain.delete) }
+
+    func finishMigration(delete: (Data) throws -> Void) async throws {
+        guard configID != nil, let settings, let reference = settings.passwordReference else { return }
+        try delete(reference)
+        settings.passwordReference = nil
+        do { try await save(onDemand: manager.isOnDemandEnabled) } catch {
+            settings.passwordReference = reference
+            throw error
+        }
     }
 
     public func statistics() async -> TunnelStatistics? {

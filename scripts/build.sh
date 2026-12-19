@@ -42,13 +42,16 @@ if [[ ${1:-} == --release ]]; then
 	mkdir -p build/release.noindex
 	xcodebuild archive -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
 		-destination "generic/platform=macOS" -derivedDataPath build/xcode.noindex -archivePath "$archive" \
-		-allowProvisioningUpdates -allowProvisioningDeviceRegistration "${@:2}"
+		-allowProvisioningUpdates "${@:2}"
 	xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist Config/Export/ExportOptions.plist \
 		-exportPath build/release.noindex/upload -allowProvisioningUpdates
 	echo "Uploaded. Waiting for Apple's check…"
 	for _ in $(seq 1 60); do
 		if xcodebuild -exportNotarizedApp -archivePath "$archive" -exportPath build/release.noindex/app >/dev/null 2>&1; then
-			ditto -c -k --keepParent build/release.noindex/app/VNP.app build/VNP.zip
+			# Without --norsrc the archive would hold "._" files, and the signature would break after a plain unzip.
+			ditto -c -k --norsrc --keepParent build/release.noindex/app/VNP.app build/VNP.zip
+			unzip -q build/VNP.zip -d build/release.noindex/unzipped
+			codesign --verify --deep --strict build/release.noindex/unzipped/VNP.app
 			echo "Ready: build/VNP.zip"
 			exit 0
 		fi

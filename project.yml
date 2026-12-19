@@ -7,8 +7,8 @@ settings:
   base:
     ARCHS: arm64
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.5.2"
-    CURRENT_PROJECT_VERSION: "26"
+    MARKETING_VERSION: "0.5.3"
+    CURRENT_PROJECT_VERSION: "27"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: YES
     KEYCHAIN_GROUP: $(AppIdentifierPrefix)$(VNP_BUNDLE_ID)
@@ -90,12 +90,28 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: SWIFT_PACKAGE
         SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/WireGuard/WireGuardKitC $(SRCROOT)/Vendor/WireGuard/WireGuardKitGo
         LIBRARY_SEARCH_PATHS: $(SRCROOT)/build/engine
+  # Only for the tests: what WireGuardKit makes of a config. The extension compiles these files itself.
+  WireGuardConfig:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: Vendor/WireGuard/WireGuardKit
+        includes: [DNSServer.swift, Endpoint.swift, IPAddress+AddrInfo.swift, IPAddressRange.swift, InterfaceConfiguration.swift,
+                   PeerConfiguration.swift, PrivateKey.swift, String+ArrayConversion.swift, TunnelConfiguration.swift,
+                   TunnelConfiguration+WgQuickConfig.swift]
+      - { path: Vendor/WireGuard/WireGuardKitC, excludes: [module.modulemap] }
+    settings:
+      base:
+        DEFINES_MODULE: YES
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: SWIFT_PACKAGE
+        SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/WireGuard/WireGuardKitC
   VNPCoreTests:
     type: bundle.unit-test
     platform: macOS
     sources: [Tests/VNPCoreTests]
-    dependencies: [{ target: VNPCore }]
-    settings: { base: { GENERATE_INFOPLIST_FILE: YES, CODE_SIGN_STYLE: Manual, CODE_SIGN_IDENTITY: "-", DEVELOPMENT_TEAM: "" } }
+    dependencies: [{ target: VNPCore }, { target: WireGuardConfig }]
+    settings: { base: { SWIFT_INCLUDE_PATHS: $(SRCROOT)/Vendor/WireGuard/WireGuardKitC, GENERATE_INFOPLIST_FILE: YES, CODE_SIGN_STYLE: Manual, CODE_SIGN_IDENTITY: "-", DEVELOPMENT_TEAM: "" } }
 schemes:
   VNP:
     build: { targets: { VNP: all } }

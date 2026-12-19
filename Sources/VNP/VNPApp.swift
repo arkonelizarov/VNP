@@ -43,7 +43,7 @@ final class VNPApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Config files opened with VNP from Finder.
     func application(_ application: NSApplication, open urls: [URL]) {
-        model.importFiles(urls.filter(\.isFileURL))
+        model.importFiles(urls.filter(\.isFileURL), isAsking: true)
         // So that the result can be seen. A launch opens the window itself.
         if hasLaunched { show() }
     }
