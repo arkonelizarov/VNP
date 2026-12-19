@@ -4,9 +4,9 @@ import Testing
 @testable import VNPCore
 @testable import WireGuardConfig
 
-private let key = Data(repeating: 7, count: 32).base64EncodedString()
+let key = Data(repeating: 7, count: 32).base64EncodedString()
 
-private func conf(interface: String = "", peer: String = "", endpoint: String = "vpn.example.com:51820") -> String {
+func conf(interface: String = "", peer: String = "", endpoint: String = "vpn.example.com:51820") -> String {
     """
     [Interface]
     PrivateKey = \(key)
@@ -58,10 +58,13 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
     }
 
     @Test func acceptsOnlySensibleSizes() throws {
-        let peer = "\n[Peer]\nPublicKey = \(key)\nEndpoint = 203.0.113.1:1\n"
-        let full = conf() + String(repeating: peer, count: TunnelConfig.maxPeers - 1)
+        func peer(_ number: Int) -> String {
+            let key = Data([UInt8(number / 256), UInt8(number % 256)] + [UInt8](repeating: 9, count: 30)).base64EncodedString()
+            return "\n[Peer]\nPublicKey = \(key)\nEndpoint = 203.0.113.1:1\n"
+        }
+        let full = conf() + (1..<TunnelConfig.maxPeers).map(peer).joined()
         #expect(try TunnelConfig(parsing: full).endpoints.count == TunnelConfig.maxPeers)
-        #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: full + peer) }
+        #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: full + peer(0)) }
         #expect(throws: ConfigError.tooLarge) { try TunnelConfig(parsing: conf() + String(repeating: "#", count: TunnelConfig.maxSize)) }
         // Small enough as it is, but not with the commas that it is saved with.
         let routes = "AllowedIPs =" + String(repeating: " 1.1.1.1", count: TunnelConfig.maxSize / 9)
@@ -95,6 +98,22 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
 
 /// What WireGuard really gets, and not only what VNP writes.
 @Suite struct WireGuardKitTests {
+    /// Accepted before 0.5.5 and refused by WireGuard at every connection.
+    @Test func refusesWhatIsThereTwice() {
+        #expect(throws: ConfigError.repeated("Endpoint", line: 11)) { try TunnelConfig(parsing: conf(peer: "endpoint = 203.0.113.1:1")) }
+        #expect(throws: ConfigError.repeated("PrivateKey", line: 5)) { try TunnelConfig(parsing: conf(interface: "PrivateKey = \(key)")) }
+        let server = "\n[Peer]\nPublicKey = \(key)\nEndpoint = 203.0.113.1:1"
+        #expect(throws: ConfigError.repeated("PublicKey", line: 13)) { try TunnelConfig(parsing: conf() + server) }
+    }
+
+    @Test func understandsThatNoKeepaliveIsWanted() throws {
+        let config = try TunnelConfig(parsing: conf(peer: "PersistentKeepalive = off"))
+        #expect(config.rendered.contains("PersistentKeepalive = off"))
+        #expect(try TunnelConfiguration(fromWgQuickConfig: config.renderedForWireGuardKit).peers.map(\.persistentKeepAlive) == [nil])
+        let other = try TunnelConfig(parsing: conf(peer: "PersistentKeepalive = 25"))
+        #expect(try TunnelConfiguration(fromWgQuickConfig: other.renderedForWireGuardKit).peers.map(\.persistentKeepAlive) == [25])
+    }
+
     @Test(arguments: ["1.1.1.1 8.8.8.8 home.example", "1.1.1.1,8.8.8.8,home.example", "1.1.1.1\t8.8.8.8 ,, home.example", "1.1.1.1 8.8.8.8\nDNS = home.example"])
     func understandsListsHoweverTheyAreWritten(_ dns: String) throws {
         let text = """

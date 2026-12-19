@@ -64,17 +64,10 @@ final class Updater {
                 onNote("Updating to \(release.version)…")
                 let app = try await download(release, to: folder)
                 try await verify(app, version: release.version)
-                while isEnabled() {
-                    if mayRestart() {
-                        // Once more, because the wait may have been long: what is installed must be what was checked.
-                        try await verify(app, version: release.version)
-                        // That took a moment too, and someone may have opened the window or turned auto-update off.
-                        if isEnabled(), mayRestart() {
-                            try install(app)
-                            break
-                        }
-                    }
-                    try await Task.sleep(for: .seconds(1))
+                try await Update.whenUnused(isEnabled: isEnabled, mayRestart: mayRestart) {
+                    try await self.verify(app, version: release.version)
+                } install: {
+                    try self.install(app)
                 }
                 onNote(nil)
                 return
@@ -120,8 +113,7 @@ final class Updater {
         let unpacked = folder.appending(path: "unpacked")
         // VNP takes about 4 MB. Anything far larger is not VNP.
         try await Unpack.zip(file, to: unpacked, maxSize: 200_000_000)
-        let app = unpacked.appending(path: "VNP.app")
-        guard FileManager.default.fileExists(atPath: app.path) else { throw TunnelError("The download is not a VNP app.") }
+        guard let app = Unpack.app(named: "VNP.app", in: unpacked) else { throw TunnelError("The download is not a VNP app.") }
         return app
     }
 
@@ -130,8 +122,7 @@ final class Updater {
     nonisolated private func verify(_ app: URL, version: Version) async throws {
         var code: SecStaticCode?
         var requirement: SecRequirement?
-        let text = "anchor apple generic and identifier \"\(bundleID)\" and certificate leaf[subject.OU] = \"\(team)\""
-            + " and certificate 1[field.1.2.840.113635.100.6.2.6] exists and notarized"
+        let text = Signature.requirement(identifier: bundleID, team: team)
         guard SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess, let code,
               SecRequirementCreateWithString(text as CFString, [], &requirement) == errSecSuccess, let requirement else {
             throw TunnelError("Could not check the download.")
@@ -149,7 +140,7 @@ final class Updater {
     /// then updates the network extension.
     private func install(_ app: URL) throws {
         let installed = Bundle.main.bundleURL
-        _ = try FileManager.default.replaceItemAt(installed, withItemAt: app)
+        try Update.replace(installed, with: app)
         let reopen = Process()
         reopen.executableURL = URL(filePath: "/bin/sh")
         reopen.arguments = ["-c", Reopen.script(), installed.path, String(ProcessInfo.processInfo.processIdentifier), Self.quietly]
