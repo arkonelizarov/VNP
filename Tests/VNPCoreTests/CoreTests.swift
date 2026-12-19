@@ -80,6 +80,14 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(throws: ConfigError.binary) { try TunnelConfig.text(of: FileManager.default.temporaryDirectory) }
     }
 
+    @Test func cutsALongEndpointInTheMiddle() {
+        #expect(TunnelConfig.short("vpn.example.com:51820") == "vpn.example.com:51820")
+        let short = TunnelConfig.short("vpn.example.com." + String(repeating: "a", count: 200) + ".example.net:51820")
+        #expect(short.count == 60)
+        #expect(short.hasPrefix("vpn.example.com.aaa…"))
+        #expect(short.hasSuffix("a.example.net:51820"))
+    }
+
     @Test func acceptsIPv6Endpoint() throws {
         #expect(try TunnelConfig(parsing: conf(endpoint: "[2001:db8::1]:51820")).endpoint == "[2001:db8::1]:51820")
     }

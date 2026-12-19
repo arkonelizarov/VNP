@@ -16,8 +16,10 @@ import VNPCore
         self.target = target
         waiting?.cancel()
         waiting = nil
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || !budget.mayMove(at: CACurrentMediaTime()) {
+        if !budget.mayMove(at: CACurrentMediaTime()) {
             jump()
+        } else if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            stop()
         } else if timer == nil, position != target {
             last = CACurrentMediaTime()
             let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in

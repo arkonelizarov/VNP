@@ -24,7 +24,9 @@ forget_copies() {
 		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$root/$copy" >/dev/null 2>&1 || true
 	done || true
 }
-trap forget_copies EXIT
+# Bash 3.2 would report success after an unset variable, so the script says itself that it got to its end.
+finished=
+trap 'code=$?; forget_copies; [[ $code != 0 || -n $finished ]] || code=1; exit $code' EXIT
 
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
 # timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change, and for
@@ -61,6 +63,7 @@ if [[ ${1:-} == --release ]]; then
 			unzip -q build/VNP.zip -d build/release.noindex/unzipped
 			codesign --verify --deep --strict build/release.noindex/unzipped/VNP.app
 			echo "Ready: build/VNP.zip"
+			finished=1
 			exit 0
 		fi
 		sleep 20
@@ -80,3 +83,4 @@ if [[ " $* " == *" --install "* ]]; then
 	ditto "$app" /Applications/VNP.app
 	echo "Installed: /Applications/VNP.app"
 fi
+finished=1
