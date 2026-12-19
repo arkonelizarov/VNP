@@ -1,4 +1,5 @@
 import AppKit
+import VNPCore
 
 /// Moves the menu bar logo towards its new state like a soft spring. It only runs while something moves.
 @MainActor final class LogoMotion: ObservableObject {
@@ -7,10 +8,17 @@ import AppKit
     private var speed: CGFloat = 0
     private var timer: Timer?
     private var last = 0.0
+    private var budget = MotionBudget()
+    private var waiting: Task<Void, Never>?
 
     func move(to target: CGFloat) {
+        guard target != self.target else { return }
         self.target = target
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        waiting?.cancel()
+        waiting = nil
+        if !budget.mayMove(at: CACurrentMediaTime()) {
+            jump()
+        } else if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             stop()
         } else if timer == nil, position != target {
             last = CACurrentMediaTime()
@@ -20,6 +28,16 @@ import AppKit
             // Keeps moving while a menu is open.
             RunLoop.main.add(timer, forMode: .common)
             self.timer = timer
+        }
+    }
+
+    /// Shows the newest state without movement, now or as soon as it may.
+    private func jump() {
+        let wait = budget.waitToJump(at: CACurrentMediaTime())
+        guard wait > 0 else { return stop() }
+        waiting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { self?.jump() }
         }
     }
 

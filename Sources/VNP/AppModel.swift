@@ -301,7 +301,7 @@ final class AppModel: ObservableObject {
         let servers = config.endpoints
         let alert = NSAlert()
         alert.messageText = "Add “\(name.components(separatedBy: .newlines).joined(separator: " ").prefix(60))”?"
-        alert.informativeText = "Server: " + servers.prefix(3).joined(separator: ", ") + (servers.count > 3 ? " and \(servers.count - 3) more" : "")
+        alert.informativeText = "Server: " + servers.prefix(3).map(TunnelConfig.short).joined(separator: ", ") + (servers.count > 3 ? " and \(servers.count - 3) more" : "")
             + "\n\nThe owner of a VPN server can see where you connect. Add only a config you trust."
             + (tunnels.isEmpty ? " It turns on right away." : "")
         alert.addButton(withTitle: "Add")

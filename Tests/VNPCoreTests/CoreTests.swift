@@ -80,6 +80,14 @@ private func conf(interface: String = "", peer: String = "", endpoint: String = 
         #expect(throws: ConfigError.binary) { try TunnelConfig.text(of: FileManager.default.temporaryDirectory) }
     }
 
+    @Test func cutsALongEndpointInTheMiddle() {
+        #expect(TunnelConfig.short("vpn.example.com:51820") == "vpn.example.com:51820")
+        let short = TunnelConfig.short("vpn.example.com." + String(repeating: "a", count: 200) + ".example.net:51820")
+        #expect(short.count == 60)
+        #expect(short.hasPrefix("vpn.example.com.aaa…"))
+        #expect(short.hasSuffix("a.example.net:51820"))
+    }
+
     @Test func acceptsIPv6Endpoint() throws {
         #expect(try TunnelConfig(parsing: conf(endpoint: "[2001:db8::1]:51820")).endpoint == "[2001:db8::1]:51820")
     }
@@ -461,6 +469,23 @@ private struct FakeClient: ConfigKeeping {
         #expect(throws: TunnelError.self) { try start() }
         service.isFailing = false
         #expect(try start().isOn)
+    }
+}
+
+@Suite struct MotionBudgetTests {
+    @Test func movesSoftlyOnlyAFewTimesAMinute() {
+        var budget = MotionBudget()
+        // Ten changes a second for two minutes.
+        let moves = (0..<1200).filter { budget.mayMove(at: Double($0) / 10) }
+        #expect(moves == Array(0..<12) + Array(600..<612))
+    }
+
+    @Test func showsTheNewestStateWithinASecond() {
+        var budget = MotionBudget()
+        #expect(budget.waitToJump(at: 100) == 0)
+        #expect(budget.waitToJump(at: 100.25) == 0.75)
+        #expect(budget.waitToJump(at: 101) == 0)
+        #expect(budget.waitToJump(at: 101.5) == 0.5)
     }
 }
 

@@ -152,6 +152,11 @@ public struct TunnelConfig: Equatable, Sendable {
     /// Where each peer is, for a person to look at.
     public var endpoints: [String] { peers.joined().filter { $0.key == "Endpoint" }.map(\.value) }
 
+    /// An address short enough for a question. It is cut in the middle: the end of a name says whose server it is.
+    public static func short(_ endpoint: String) -> String {
+        endpoint.count > 60 ? "\(endpoint.prefix(19))…\(endpoint.suffix(40))" : endpoint
+    }
+
     /// The servers given by name: their addresses must be looked up before connecting.
     public var hosts: [String] {
         var seen = Set<String>()
