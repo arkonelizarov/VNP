@@ -75,7 +75,7 @@ The extension reads the config by its UUID and hands it to WireGuard. Quitting t
 | From | Checked in |
 | --- | --- |
 | A config: a file, the clipboard or the app's call to the extension | `TunnelConfig.swift`, on both sides |
-| Another program that calls the extension or poses as it | `ConfigClient.requirement` in `ConfigService.swift`: macOS checks the signature on both sides, and the app sends nothing before the first signed answer |
+| Another program that calls the extension or poses as it | `ConfigClient.requirement` in `ConfigService.swift`: macOS checks the signature on both sides, and the app sends only an empty greeting before the first signed answer |
 | GitHub's answer | `Release.swift` |
 | The download | `Unpack.swift`, then `Signature.swift` and the version, twice |
 | Answers to name lookups | `ConfigStore.remember`: only real addresses of this config's own names |

@@ -131,6 +131,8 @@ public struct ConfigClient: ConfigKeeping {
         let connection = connect()
         connection.remoteObjectInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
         connection.setCodeSigningRequirement(requirement)
+        // XPC would quietly connect again, perhaps to somebody else who has not answered yet.
+        connection.interruptionHandler = { [weak connection] in connection?.invalidate() }
         connection.resume()
         defer { connection.invalidate() }
         // macOS checks the other side by what it answers, not by what it is sent. So a config with
