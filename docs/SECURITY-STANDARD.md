@@ -47,7 +47,7 @@ The rules VNP is built and reviewed by. Short version: [SECURITY-STANDARD-SUMMAR
 
 ### App and extension
 
-- 3.13. Both sides of the XPC connection check each other's signature before the first message.
+- 3.13. Both sides of the XPC connection check each other's signature. Until the first answer with the right signature, the app sends only an empty greeting.
 - 3.14. A server is named only by a UUID. The extension accepts no paths and no commands.
 
 ### WireGuard engine

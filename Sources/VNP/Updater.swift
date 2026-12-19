@@ -88,24 +88,12 @@ final class Updater {
     private func latestRelease() async throws -> Release {
         var request = URLRequest(url: URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        return try Release(json: try await fetch(request, limit: 1_000_000))
-    }
-
-    nonisolated private func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
-        var request = request
-        // Otherwise an answer up to a minute old may come from a cache.
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.httpShouldHandleCookies = false
-        let (bytes, response) = try await session.bytes(for: request)
-        // Leaving early, for any reason, also ends the download.
-        defer { bytes.task.cancel() }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("GitHub did not answer.") }
-        return try await Data(bytes, limit: limit)
+        return try Release(json: try await session.fetch(request, limit: 1_000_000))
     }
 
     /// Off the main thread, like `verify`: both take a while.
     nonisolated private func download(_ release: Release, to folder: URL) async throws -> URL {
-        let zip = try await fetch(URLRequest(url: release.zip), limit: release.size)
+        let zip = try await session.fetch(URLRequest(url: release.zip), limit: release.size)
         guard zip.count == release.size else { throw TunnelError("The download failed.") }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "VNP.zip")

@@ -11,6 +11,21 @@ extension Data {
     }
 }
 
+extension URLSession {
+    /// A fresh answer from GitHub, or an error.
+    public func fetch(_ request: URLRequest, limit: Int) async throws -> Data {
+        var request = request
+        // Otherwise an answer up to a minute old may come from a cache.
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.httpShouldHandleCookies = false
+        let (bytes, response) = try await bytes(for: request)
+        // Leaving early, for any reason, also ends the download.
+        defer { bytes.task.cancel() }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TunnelError("GitHub did not answer.") }
+        return try await Data(bytes, limit: limit)
+    }
+}
+
 /// The newest release, as GitHub describes it.
 public struct Release: Equatable, Sendable {
     public let version: Version

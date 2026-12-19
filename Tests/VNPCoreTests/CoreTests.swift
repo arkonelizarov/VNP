@@ -491,6 +491,13 @@ private struct FakeClient: ConfigKeeping {
         #expect(try !start().isOn && service.registrations == 0)
     }
 
+    /// Neither on nor blocked: macOS lost the entry, or does not know the app.
+    @Test func staysOffWhenMacOSNoLongerKnows() throws {
+        _ = try start()
+        service.isOn = false
+        #expect(try !start().isOn && service.registrations == 1)
+    }
+
     @Test func triesAgainAfterAFailure() throws {
         service.isFailing = true
         #expect(throws: TunnelError.self) { try start() }

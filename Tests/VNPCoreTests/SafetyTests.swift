@@ -50,21 +50,22 @@ import Testing
     }
 
     @Test func replacesTheAppOrLeavesTheOldOne() throws {
+        // Not called .app: macOS would remember such a copy as a real one.
         defer {
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.appending(path: "locked").path)
             try? FileManager.default.removeItem(at: folder)
         }
-        let installed = try make("VNP.app", holding: "old"), new = try make("new/VNP.app", holding: "new")
-        #expect(throws: (any Error).self) { try Update.replace(installed, with: folder.appending(path: "missing.app")) }
+        let installed = try make("VNP.test", holding: "old"), new = try make("new/VNP.test", holding: "new")
+        #expect(throws: (any Error).self) { try Update.replace(installed, with: folder.appending(path: "missing.test")) }
         #expect(version(installed) == "old")
         // A folder where nothing can be changed.
-        let locked = try make("locked/VNP.app", holding: "old")
+        let locked = try make("locked/VNP.test", holding: "old")
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.appending(path: "locked").path)
         #expect(throws: (any Error).self) { try Update.replace(locked, with: new) }
         #expect(version(locked) == "old" && version(new) == "new")
         try Update.replace(installed, with: new)
         #expect(version(installed) == "new")
-        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["VNP.app", "locked", "new"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["VNP.test", "locked", "new"])
     }
 
     @Test @MainActor func installsOnlyWhileAutoUpdateIsOn() async throws {
@@ -115,12 +116,41 @@ import Testing
         #expect(Unpack.app(named: "VNP.app", in: folder.appending(path: "real")) != nil)
     }
 
+    @Test func reportsWhyNothingCame() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FakeInternet.self]
+        let session = URLSession(configuration: configuration)
+        func fetch(_ path: String) async throws -> Data { try await session.fetch(URLRequest(url: #require(URL(string: "https://example.com/\(path)"))), limit: 5) }
+        #expect(try await fetch("good") == Data("hello".utf8))
+        let offline = await #expect(throws: URLError.self) { try await fetch("offline") }
+        #expect(offline?.code == .notConnectedToInternet)
+        await #expect(throws: TunnelError("GitHub did not answer.")) { try await fetch("missing") }
+        await #expect(throws: TunnelError("The answer is too long.")) { try await fetch("long") }
+    }
+
     @Test func passesOnABrokenConnection() async {
         let answer = AsyncThrowingStream<UInt8, any Error> { stream in
             stream.yield(7)
             stream.finish(throwing: URLError(.networkConnectionLost))
         }
         await #expect(throws: URLError.self) { try await Data(answer, limit: 10) }
+    }
+}
+
+/// Answers instead of the real network.
+private final class FakeInternet: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url, url.lastPathComponent != "offline",
+              let response = HTTPURLResponse(url: url, statusCode: url.lastPathComponent == "missing" ? 404 : 200, httpVersion: nil, headerFields: nil) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data((url.lastPathComponent == "long" ? "hello!" : "hello").utf8))
+        client?.urlProtocolDidFinishLoading(self)
     }
 }
 
