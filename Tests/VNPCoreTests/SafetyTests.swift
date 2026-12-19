@@ -126,15 +126,16 @@ import Testing
         let (stopped, continuation) = AsyncStream<Bool>.makeStream()
         // One thread stays free, so that the test can end even if all others hang.
         let lanes = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount - 1)), tries = 400 / lanes
-        for lane in 0..<lanes {
+        let tasks = (0..<lanes).map { lane in
             Task.detached { [folder] in
-                for number in 0..<tries {
+                for number in 0..<tries where !Task.isCancelled {
                     do { try await Unpack.zip(pipe, to: folder.appending(path: "\(lane)-\(number)"), maxSize: 1000, timeout: .milliseconds(1)) } catch {
                         continuation.yield(error as? Unpack.Failure == .tooSlow)
                     }
                 }
             }
         }
+        defer { tasks.forEach { $0.cancel() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + 90) { continuation.finish() }
         var count = 0
         for await isRight in stopped {

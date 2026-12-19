@@ -22,7 +22,7 @@ public enum Unpack {
         unzip.arguments = ["-x", "-k", file.path, folder.path]
         try unzip.run()
         defer {
-            // Nothing may be written any more once the caller removes the folder.
+            // Nothing should be written any more once the caller removes the folder. So this waits for the end, but at most five seconds.
             if unzip.isRunning {
                 kill(unzip.processIdentifier, SIGKILL)
                 // Not `waitUntilExit`: after an `await` this may be another thread, and there it can wait for ever.
