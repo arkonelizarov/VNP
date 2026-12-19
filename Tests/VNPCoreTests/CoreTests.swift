@@ -106,6 +106,14 @@ func conf(interface: String = "", peer: String = "", endpoint: String = "vpn.exa
         #expect(throws: ConfigError.repeated("PublicKey", line: 13)) { try TunnelConfig(parsing: conf() + server) }
     }
 
+    @Test func refusesKeysAndAddressesThatWireGuardCannotRead() {
+        // The same 32 bytes, with bits after them that mean nothing.
+        let stray = String(key.dropLast(2)) + "d="
+        #expect(Data(base64Encoded: stray) == Data(base64Encoded: key))
+        #expect(throws: ConfigError.badValue("PresharedKey", line: 11)) { try TunnelConfig(parsing: conf(peer: "PresharedKey = \(stray)")) }
+        #expect(throws: ConfigError.badValue("Endpoint", line: 10)) { try TunnelConfig(parsing: conf(endpoint: "[fe80::1%en0]:51820")) }
+    }
+
     @Test func understandsThatNoKeepaliveIsWanted() throws {
         let config = try TunnelConfig(parsing: conf(peer: "PersistentKeepalive = off"))
         #expect(config.rendered.contains("PersistentKeepalive = off"))

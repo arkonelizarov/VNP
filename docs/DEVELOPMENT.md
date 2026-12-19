@@ -38,7 +38,7 @@ flowchart LR
     App -- "new releases" --> GitHub
 ```
 
-**Parts.** Each knows only the ones below it.
+**Parts.** The app and the extension know the core, and the core knows neither. WireGuard's Swift side uses the core too, to pick the right tunnel interface.
 
 | Part | What it does |
 | --- | --- |
@@ -50,6 +50,7 @@ flowchart LR
 **Processes.** The person or macOS at login starts the app. If it ends, the VPN goes on. macOS starts the extension, and starts it again
 for the next connection if it ends. On-demand rules of the profile then reconnect a server that is on. The app has no root rights and asks the
 extension for five things only: save or delete a config, whether it carries all traffic, its server names, and to remember their addresses.
+While its window is open, it also asks the running tunnel, through macOS, for the amount of traffic and the last handshake.
 
 **Data.**
 
@@ -74,7 +75,7 @@ The extension reads the config by its UUID and hands it to WireGuard. Quitting t
 | From | Checked in |
 | --- | --- |
 | A config: a file, the clipboard or the app's call to the extension | `TunnelConfig.swift`, on both sides |
-| Another program that calls the extension or poses as it | `ConfigClient.requirement` in `ConfigService.swift`: macOS checks the signature on both sides |
+| Another program that calls the extension or poses as it | `ConfigClient.requirement` in `ConfigService.swift`: macOS checks the signature on both sides, and the app sends nothing before the first signed answer |
 | GitHub's answer | `Release.swift` |
 | The download | `Unpack.swift`, then `Signature.swift` and the version, twice |
 | Answers to name lookups | `ConfigStore.remember`: only real addresses of this config's own names |

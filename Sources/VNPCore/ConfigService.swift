@@ -3,6 +3,8 @@ import Foundation
 /// What the app may ask of the system extension. The extension runs as root and cannot read the
 /// user's keychain, so it keeps the configs itself.
 @objc public protocol ConfigServiceProtocol {
+    /// Only an answer, so that the app knows who it is talking to before it says anything else.
+    func hello(reply: @escaping @Sendable () -> Void)
     func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void)
     func remove(id: String, reply: @escaping @Sendable (String?) -> Void)
     /// Says only yes or no: the config itself never leaves the extension.
@@ -85,12 +87,16 @@ public protocol ConfigKeeping: Sendable {
 
 /// The app's side of the connection to the system extension.
 public struct ConfigClient: ConfigKeeping {
-    private let service: String
+    private let connect: @Sendable () -> NSXPCConnection
     private let requirement: String
 
     public init(service: String, extensionID: String, team: String) {
-        self.service = service
-        requirement = Self.requirement(identifier: extensionID, team: team)
+        self.init(requirement: Self.requirement(identifier: extensionID, team: team)) { NSXPCConnection(machServiceName: service) }
+    }
+
+    init(requirement: String, connect: @escaping @Sendable () -> NSXPCConnection) {
+        self.requirement = requirement
+        self.connect = connect
     }
 
     /// Only code signed by the same team with this exact identifier may be on the other end.
@@ -122,13 +128,22 @@ public struct ConfigClient: ConfigKeeping {
     private func call<Answer: Sendable>(
         _ body: (ConfigServiceProtocol, @escaping @Sendable (Answer, String?) -> Void) -> Void
     ) async throws -> Answer {
-        let connection = NSXPCConnection(machServiceName: service)
+        let connection = connect()
         connection.remoteObjectInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
         connection.setCodeSigningRequirement(requirement)
         connection.resume()
         defer { connection.invalidate() }
+        // macOS checks the other side by what it answers, not by what it is sent. So a config with
+        // its key is sent only once a first answer has passed that check.
+        try await ask(connection) { service, reply in service.hello { reply((), nil) } }
+        return try await ask(connection, body)
+    }
+
+    private func ask<Answer: Sendable>(
+        _ connection: NSXPCConnection, _ body: (ConfigServiceProtocol, @escaping @Sendable (Answer, String?) -> Void) -> Void
+    ) async throws -> Answer {
         // XPC calls exactly one of the two handlers.
-        return try await withCheckedThrowingContinuation { continuation in
+        try await withCheckedThrowingContinuation { continuation in
             let proxy = connection.remoteObjectProxyWithErrorHandler { _ in
                 continuation.resume(throwing: TunnelError("VNP's network extension is not running. Allow it in System Settings, then try again."))
             }

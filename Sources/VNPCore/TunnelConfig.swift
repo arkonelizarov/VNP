@@ -76,7 +76,7 @@ public struct TunnelConfig: Equatable, Sendable {
 
         enum Section { case none, interface, peer }
         var section = Section.none
-        var publicKeys = Set<Data>()
+        var publicKeys = Set<String>()
 
         for (index, raw) in text.components(separatedBy: "\n").enumerated() {
             let number = index + 1
@@ -119,7 +119,7 @@ public struct TunnelConfig: Equatable, Sendable {
             let entries = section == .interface ? interface : peers[peers.count - 1]
             if Self.singleKeys.contains(name), entries.contains(where: { $0.key == name }) { throw ConfigError.repeated(name, line: number) }
             // Nor does it take two servers with the same key.
-            if name == "PublicKey", let key = Data(base64Encoded: value), !publicKeys.insert(key).inserted {
+            if name == "PublicKey", !publicKeys.insert(value).inserted {
                 throw ConfigError.repeated(name, line: number)
             }
             // WireGuardKit splits lists at commas only. With spaces, several DNS servers would become one wrong name.
@@ -233,7 +233,8 @@ public struct TunnelConfig: Equatable, Sendable {
     private static func isValid(_ value: String, for key: String) -> Bool {
         switch key {
         case "PrivateKey", "PublicKey", "PresharedKey":
-            return value.utf8.count == 44 && Data(base64Encoded: value)?.count == 32
+            // Written back, it must be the same: WireGuard refuses a key with stray bits at its end.
+            return Data(base64Encoded: value).map { $0.count == 32 && $0.base64EncodedString() == value } == true
         case "Address", "AllowedIPs":
             let items = list(value)
             return !items.isEmpty && items.allSatisfy(isCIDR)
@@ -249,7 +250,8 @@ public struct TunnelConfig: Equatable, Sendable {
             guard let colon = value.lastIndex(of: ":"),
                   number(String(value[value.index(after: colon)...]), in: 1...65535) else { return false }
             let host = String(value[..<colon])
-            if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) }
+            // As in `isCIDR`, an address with an interface is none for WireGuard.
+            if host.hasPrefix("["), host.hasSuffix("]") { return isIPv6(String(host.dropFirst().dropLast())) && !host.contains("%") }
             return isHost(host)
         default: return false
         }

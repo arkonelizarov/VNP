@@ -11,6 +11,8 @@ final class ConfigService: NSObject, NSXPCListenerDelegate, ConfigServiceProtoco
         return true
     }
 
+    func hello(reply: @escaping @Sendable () -> Void) { reply() }
+
     func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void) {
         reply(failure { try ConfigStore.standard().save(config, id: id) })
     }

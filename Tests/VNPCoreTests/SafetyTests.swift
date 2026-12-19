@@ -157,11 +157,12 @@ import Testing
     }
 }
 
+/// Plays the extension and notes what reached it.
 private final class FakeService: NSObject, NSXPCListenerDelegate, ConfigServiceProtocol, @unchecked Sendable {
     private let lock = NSLock()
-    private var count = 0
-    var calls: Int { lock.withLock { count } }
-    private func called() { lock.withLock { count += 1 } }
+    private var noted: [String] = []
+    var calls: [String] { lock.withLock { noted } }
+    private func note(_ call: String) { lock.withLock { noted.append(call) } }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
         connection.exportedInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
@@ -170,46 +171,65 @@ private final class FakeService: NSObject, NSXPCListenerDelegate, ConfigServiceP
         return true
     }
 
-    func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void) { called(); reply(nil) }
-    func remove(id: String, reply: @escaping @Sendable (String?) -> Void) { called(); reply(nil) }
-    func routesAllTraffic(id: String, reply: @escaping @Sendable (Bool, String?) -> Void) { called(); reply(true, nil) }
-    func hosts(id: String, reply: @escaping @Sendable ([String], String?) -> Void) { called(); reply([], nil) }
-    func remember(_ addresses: [String: String], id: String, reply: @escaping @Sendable (Bool, String?) -> Void) { called(); reply(true, nil) }
+    func hello(reply: @escaping @Sendable () -> Void) { note("hello"); reply() }
+    func save(_ config: String, id: String, reply: @escaping @Sendable (String?) -> Void) { note("save"); reply(nil) }
+    func remove(id: String, reply: @escaping @Sendable (String?) -> Void) { note("remove"); reply("It is stuck.") }
+    func routesAllTraffic(id: String, reply: @escaping @Sendable (Bool, String?) -> Void) { note("routesAllTraffic"); reply(true, nil) }
+    func hosts(id: String, reply: @escaping @Sendable ([String], String?) -> Void) { note("hosts"); reply(["vpn.example.com"], nil) }
+    func remember(_ addresses: [String: String], id: String, reply: @escaping @Sendable (Bool, String?) -> Void) { note("remember"); reply(!addresses.isEmpty, nil) }
 }
 
-/// The test itself plays the program that is not VNP: it is not signed by the team.
+/// The test itself plays a program that is not signed by VNP's team, on either side.
 @Suite struct StrangerTests {
-    private static let stranger = ConfigClient.requirement(identifier: "com.example.vnp", team: "ABCDE12345")
+    private static let vnp = ConfigClient.requirement(identifier: "com.example.vnp", team: "ABCDE12345")
+    private let service = FakeService(), listener = NSXPCListener.anonymous()
 
-    /// Whether a call got an answer, with a check on either side.
-    private func answers(_ service: FakeService, app: String? = nil, theExtension: String? = nil) async -> Bool {
-        let listener = NSXPCListener.anonymous()
+    /// The app's side, talking to the fake extension. Without `requirement` it trusts anybody.
+    private func client(_ requirement: String? = nil, app: String? = nil) throws -> ConfigClient {
         listener.delegate = service
         if let app { listener.setConnectionCodeSigningRequirement(app) }
         listener.resume()
+        let endpoint = Endpoint(listener.endpoint)
+        return try ConfigClient(requirement: requirement ?? Self.anybody()) { NSXPCConnection(listenerEndpoint: endpoint.value) }
+    }
+
+    private struct Endpoint: @unchecked Sendable {
+        let value: NSXPCListenerEndpoint
+        init(_ value: NSXPCListenerEndpoint) { self.value = value }
+    }
+
+    /// Met by the program that runs the tests and by nothing else.
+    private static func anybody() throws -> String {
+        var code: SecCode?, file: SecStaticCode?, info: CFDictionary?
+        try #require(SecCodeCopySelf([], &code) == errSecSuccess)
+        try #require(SecCodeCopyStaticCode(#require(code), [], &file) == errSecSuccess)
+        try #require(SecCodeCopySigningInformation(#require(file), [], &info) == errSecSuccess)
+        let name = try #require((info as? [String: Any])?[kSecCodeInfoIdentifier as String] as? String)
+        return "identifier \"\(name)\""
+    }
+
+    @Test func getsThroughOnlyWithTheRightSignature() async throws {
         defer { listener.invalidate() }
-        let connection = NSXPCConnection(listenerEndpoint: listener.endpoint)
-        connection.remoteObjectInterface = NSXPCInterface(with: ConfigServiceProtocol.self)
-        if let theExtension { connection.setCodeSigningRequirement(theExtension) }
-        connection.resume()
-        defer { connection.invalidate() }
-        return await withCheckedContinuation { continuation in
-            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in continuation.resume(returning: false) } as? ConfigServiceProtocol
-            proxy?.save("secret", id: "") { _ in continuation.resume(returning: true) }
-        }
+        let client = try client()
+        try await client.save(TunnelConfig(parsing: conf()), id: "")
+        #expect(try await client.routesAllTraffic(id: ""))
+        #expect(try await client.hosts(id: "") == ["vpn.example.com"])
+        #expect(try await !client.remember([:], id: ""))
+        await #expect(throws: TunnelError("It is stuck.")) { try await client.remove(id: "") }
+        #expect(service.calls == ["save", "routesAllTraffic", "hosts", "remember", "remove"].flatMap { ["hello", $0] })
     }
 
-    @Test func isRefusedByTheExtension() async {
-        let service = FakeService()
-        // Without the check it would get through.
-        #expect(await answers(service))
-        #expect(service.calls == 1)
-        #expect(await !answers(service, app: Self.stranger))
-        #expect(service.calls == 1)
+    @Test func isRefusedByTheExtension() async throws {
+        defer { listener.invalidate() }
+        let client = try client(app: Self.vnp)
+        await #expect(throws: TunnelError.self) { try await client.save(TunnelConfig(parsing: conf()), id: "") }
+        #expect(service.calls.isEmpty)
     }
 
-    @Test func getsNoConfigFromTheApp() async {
-        let service = FakeService()
-        #expect(await !answers(service, theExtension: Self.stranger))
+    @Test func getsNoConfigFromTheApp() async throws {
+        defer { listener.invalidate() }
+        let client = try client(Self.vnp)
+        await #expect(throws: TunnelError.self) { try await client.save(TunnelConfig(parsing: conf()), id: "") }
+        #expect(service.calls == ["hello"])
     }
 }

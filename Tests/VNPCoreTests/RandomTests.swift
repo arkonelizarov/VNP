@@ -114,7 +114,12 @@ private struct Dice: RandomNumberGenerator {
     @Test(.timeLimit(.minutes(10))) func unpacksOrRefusesDamagedDownloads() async throws {
         var dice = Dice(state: seed)
         let folder = FileManager.default.temporaryDirectory.appending(path: "vnp-" + UUID().uuidString), app = folder.appending(path: "VNP.app")
-        defer { try? FileManager.default.removeItem(at: folder) }
+        // A damaged archive may say that nobody can open what was in it.
+        func remove(_ folder: URL) throws {
+            try run("/bin/chmod", "-R", "u+rwx", folder.path)
+            try FileManager.default.removeItem(at: folder)
+        }
+        defer { try? remove(folder) }
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         try Data(count: 20_000).write(to: app.appending(path: "zeros"))
         try Data((0..<2000).map { _ in UInt8.random(in: 0...255, using: &dice) }).write(to: app.appending(path: "noise"))
@@ -131,7 +136,7 @@ private struct Dice: RandomNumberGenerator {
             do { try await Unpack.zip(zip, to: out, maxSize: 1_000_000, timeout: .seconds(20)) } catch {
                 #expect(error is Unpack.Failure, hint)
             }
-            try? FileManager.default.removeItem(at: out)
+            try remove(out)
             #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before, hint)
         }
     }
