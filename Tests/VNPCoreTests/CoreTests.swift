@@ -454,11 +454,18 @@ private struct FakeClient: ConfigKeeping {
     func unregister() { isOn = false }
 }
 
+/// Remembers only as long as it lives. Real settings would leave a file in Preferences after every test.
+private final class FakeDefaults: UserDefaults, @unchecked Sendable {
+    private var values: [String: Any] = [:]
+    override func object(forKey key: String) -> Any? { values[key] }
+    override func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    override func set(_ value: Any?, forKey key: String) { values[key] = value }
+    override func set(_ value: Bool, forKey key: String) { values[key] = value }
+}
+
 @MainActor @Suite struct LoginItemTests {
     private let service = FakeLogin()
-    private let defaults: UserDefaults
-
-    init() throws { defaults = try #require(UserDefaults(suiteName: "vnp-test-" + UUID().uuidString)) }
+    private let defaults = FakeDefaults()
 
     /// Each call is one more start of the app.
     private func start() throws -> LoginItem {
@@ -489,6 +496,13 @@ private struct FakeClient: ConfigKeeping {
     @Test func keepsWhatWasTurnedOffBeforeTheUpdate() throws {
         defaults.set(false, forKey: "autoLaunch")
         #expect(try !start().isOn && service.registrations == 0)
+    }
+
+    /// Neither on nor blocked: macOS lost the entry, or does not know the app.
+    @Test func staysOffWhenMacOSNoLongerKnows() throws {
+        _ = try start()
+        service.isOn = false
+        #expect(try !start().isOn && service.registrations == 1)
     }
 
     @Test func triesAgainAfterAFailure() throws {
