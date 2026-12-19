@@ -464,6 +464,23 @@ private struct FakeClient: ConfigKeeping {
     }
 }
 
+@Suite struct MotionBudgetTests {
+    @Test func movesSoftlyOnlyAFewTimesAMinute() {
+        var budget = MotionBudget()
+        // Ten changes a second for two minutes.
+        let moves = (0..<1200).filter { budget.mayMove(at: Double($0) / 10) }
+        #expect(moves == Array(0..<12) + Array(600..<612))
+    }
+
+    @Test func showsTheNewestStateWithinASecond() {
+        var budget = MotionBudget()
+        #expect(budget.waitToJump(at: 100) == 0)
+        #expect(budget.waitToJump(at: 100.25) == 0.75)
+        #expect(budget.waitToJump(at: 101) == 0)
+        #expect(budget.waitToJump(at: 101.5) == 0.5)
+    }
+}
+
 @Suite struct VersionTests {
     @Test func comparesReleases() throws {
         #expect(try #require(Version("v0.3.0")) < #require(Version("0.4.0")))

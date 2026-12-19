@@ -18,6 +18,14 @@ if [[ ${1:-} == --test ]]; then
 	exec xcodebuild test -quiet -project VNP.xcodeproj -scheme Tests -destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex
 fi
 
+# macOS remembers every copy of an app that it sees, and could then open one of these instead of the one in Applications.
+forget_copies() {
+	find build/xcode.noindex build/release.noindex -name VNP.app -type d -prune -print0 2>/dev/null | while IFS= read -r -d '' copy; do
+		/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$root/$copy" >/dev/null 2>&1 || true
+	done || true
+}
+trap forget_copies EXIT
+
 # WireGuard's Go engine, built with the upstream Makefile (it patches a private copy of Go so that
 # timers keep running while the Mac sleeps). Rebuilt when its sources or Go itself change, and for
 # every release, so that a release comes from its commit alone.
@@ -66,8 +74,6 @@ signing=(-allowProvisioningUpdates -allowProvisioningDeviceRegistration)
 xcodebuild build -quiet -project VNP.xcodeproj -scheme VNP -configuration Release \
 	-destination "platform=macOS,arch=arm64" -derivedDataPath build/xcode.noindex "${signing[@]}"
 app=build/xcode.noindex/Build/Products/Release/VNP.app
-# Keep this working copy out of Spotlight and "Open With".
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u "$root/$app" || true
 echo "Built: $app"
 
 if [[ " $* " == *" --install "* ]]; then
